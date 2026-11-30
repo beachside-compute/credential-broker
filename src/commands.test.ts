@@ -195,3 +195,60 @@ test("plants a canary as the variables a sandbox grant would set, and adds alert
     await server.stop(true);
   }
 });
+
+test("adds a workflow by repository and file, looking up GitHub's numeric IDs", async () => {
+  const bodies: unknown[] = [];
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+
+      if (url.pathname === "/repos/beachside-compute/cloud") {
+        expect(request.headers.get("authorization")).toBe("Bearer gh-fixture");
+
+        return Response.json({ id: 102, owner: { id: 200 } });
+      }
+
+      bodies.push(await request.json());
+
+      return Response.json({ source: "runtime", audience: "broker", workflows: [] });
+    },
+  });
+
+  try {
+    const origin = `http://127.0.0.1:${server.port}`;
+
+    const io = {
+      env: {
+        BEACHSIDE_BROKER_URL: origin,
+        BEACHSIDE_BROKER_ADMIN_KEY: "a".repeat(40),
+        GITHUB_API_URL: origin,
+        GH_TOKEN: "gh-fixture",
+      },
+      stdout: () => {},
+      stderr: () => {},
+    };
+
+    const args = ["workflow", "add", "beachside-compute/cloud", "pr-review.yml", "kilo", "github"];
+
+    expect(await runBrokerCli([...args, "--event", "pull_request_target"], io)).toBe(0);
+    expect(bodies).toEqual([
+      {
+        workflow: {
+          repositoryId: "102",
+          repositoryOwnerId: "200",
+          repository: "beachside-compute/cloud",
+          ref: "refs/heads/main",
+          workflowRef: "beachside-compute/cloud/.github/workflows/pr-review.yml@refs/heads/main",
+          event: "pull_request_target",
+          integrations: ["kilo", "github"],
+        },
+      },
+    ]);
+    expect(await runBrokerCli([...args, "--event", "pull_request"], io)).toBe(2);
+  } finally {
+    await server.stop(true);
+  }
+});

@@ -7,6 +7,7 @@ import m0004 from "./0004_request_limits.sql";
 import m0005 from "./0005_canaries.sql";
 import m0006 from "./0006_tenants.sql";
 import m0007 from "./0007_tenant_key_rotation.sql";
+import m0008 from "./0008_github_actions_policy.sql";
 
 export default {
   journal,
@@ -19,5 +20,6 @@ export default {
     m0005,
     m0006,
     m0007,
+    m0008,
   },
 };

@@ -465,6 +465,65 @@ describe("credential broker running in workerd", () => {
     }
   });
 
+  test("adds and removes trusted workflows at runtime, starting from the deployment policy", async () => {
+    const listing = async () => (await admin("/workflows")).json();
+
+    const added = {
+      ...policy,
+      repositoryId: "102",
+      repository: "beachside-compute/cloud",
+      workflowRef: "beachside-compute/cloud/.github/workflows/review.yml@refs/heads/main",
+      integrations: ["openai"],
+    };
+
+    const authority = await githubToken({
+      repository_id: added.repositoryId,
+      repository: added.repository,
+      workflow_ref: added.workflowRef,
+      job_workflow_ref: added.workflowRef,
+    });
+
+    assert.deepEqual(await listing(), {
+      source: "deployment",
+      audience,
+      workflows: [policy, reusablePolicy],
+    });
+    assert.equal((await issue(["openai"], authority)).status, 401);
+
+    const invalid = { workflow: { ...added, workflowRef: policy.workflowRef } };
+    assert.equal((await admin("/workflows", "POST", JSON.stringify(invalid))).status, 400);
+    assert.equal(
+      (await admin("/workflows", "POST", JSON.stringify({ audience: "other", workflow: added })))
+        .status,
+      409,
+    );
+
+    const response = await admin("/workflows", "POST", JSON.stringify({ workflow: added }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      source: "runtime",
+      audience,
+      workflows: [policy, reusablePolicy, added],
+    });
+    await runtime.unsafeEvictDurableObject("broker", "GrantRegistry", { name: "grant-registry" });
+    await grant(["openai"], authority);
+
+    const query = new URLSearchParams({ workflowRef: added.workflowRef });
+    assert.equal((await admin(`/workflows?${query}`, "DELETE")).status, 200);
+    assert.equal((await admin(`/workflows?${query}`, "DELETE")).status, 404);
+    assert.equal((await issue(["openai"], authority)).status, 401);
+    assert.deepEqual(await listing(), {
+      source: "runtime",
+      audience,
+      workflows: [policy, reusablePolicy],
+    });
+    const source = z.object({ githubActionsSource: z.string() });
+    assert.equal(
+      source.parse(await (await admin("/config")).json()).githubActionsSource,
+      "runtime",
+    );
+  });
+
   test("injects only at fixed upstreams and rejects unsafe query, redirect and routes", async () => {
     const issued = await grant([...kinds]);
 
@@ -1168,7 +1227,7 @@ test(
       });
 
       assert.deepEqual(await storage.exec("SELECT COUNT(*) AS count FROM __drizzle_migrations"), [
-        { count: 8 },
+        { count: 9 },
       ]);
 
       const path = "/gateway/openai/v1/models";

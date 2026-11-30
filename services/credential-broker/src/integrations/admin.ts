@@ -24,6 +24,7 @@ import { finishSpan, parseTraceparent, startSpan } from "../observability/tracin
 import type { AdminOperation } from "../observability/tracing";
 import { integrationKind, maxIntegrations } from "./types";
 import { canaryAdminRoutes, tripRoleKey } from "../canaries/admin";
+import { workflowAdminRoutes } from "../workflows/admin";
 import type { IntegrationRevision } from "./types";
 import { defaultTenant } from "../tenants/identity";
 import { resolveTenant } from "../tenants/resolve";
@@ -105,9 +106,11 @@ adminRoutes.get("/config", traceAdmin("admin.config.read"), async (context) => {
   const limits = config.limits ?? {};
   const known = await tenant.store.listIntegrations();
   const trustedIssuers = tenant.trustedIssuers().map(({ issuer, roles }) => ({ issuer, roles }));
+  const workflows = await tenant.workflows();
 
   return privateJson({
-    githubActions: config.githubActions ?? null,
+    githubActions: workflows.githubActions ?? null,
+    githubActionsSource: workflows.source,
     limits: Object.fromEntries(
       known.map((integration) => [
         integration.id,
@@ -354,6 +357,8 @@ adminRoutes.delete(
 );
 
 adminRoutes.route("/", canaryAdminRoutes);
+
+adminRoutes.route("/", workflowAdminRoutes);
 
 function traceAdmin(operation: AdminOperation): MiddlewareHandler<AdminWorker> {
   return async (context, next) => {

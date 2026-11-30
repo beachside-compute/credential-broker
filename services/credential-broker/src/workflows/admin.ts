@@ -1,0 +1,75 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { workflowAudience, workflowPolicy } from "../config";
+import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
+import { privateJson, readJson } from "../http";
+import type { Worker } from "../http";
+import { failure } from "../proxy/forward";
+import type { WorkflowChange } from "../registry/workflows";
+import type { Tenant, TenantWorkflows } from "../tenants/tenant";
+
+type AdminWorker = Worker & { Variables: { keyring: EncryptionKeyring } };
+
+const addInput = z.strictObject({
+  audience: workflowAudience.optional(),
+  workflow: workflowPolicy,
+});
+
+const removeInput = z.strictObject({
+  workflowRef: workflowPolicy.shape.workflowRef,
+  event: workflowPolicy.shape.event.optional(),
+});
+
+const refusals = {
+  audience_required: [400, "workflow_audience_required"],
+  audience_mismatch: [409, "workflow_audience_mismatch"],
+  limit: [429, "workflow_limit"],
+  not_found: [404, "workflow_not_found"],
+} as const;
+
+function workflowView({ source, githubActions }: TenantWorkflows) {
+  return {
+    source,
+    audience: githubActions?.audience ?? null,
+    workflows: githubActions?.workflows ?? [],
+  };
+}
+
+export const workflowAdminRoutes = new Hono<AdminWorker>();
+
+workflowAdminRoutes.get("/workflows", async (context) =>
+  privateJson(workflowView(await context.get("tenant").workflows())),
+);
+
+workflowAdminRoutes.post("/workflows", async (context) => {
+  const input = addInput.safeParse(await readJson(context.req.raw, 8_192));
+
+  if (!input.success) return failure(400, "invalid_workflow");
+
+  return change(context.get("tenant"), { type: "add", ...input.data });
+});
+
+workflowAdminRoutes.delete("/workflows", async (context) => {
+  const input = removeInput.safeParse({
+    workflowRef: context.req.query("workflowRef"),
+    event: context.req.query("event"),
+  });
+
+  if (!input.success) return failure(400, "invalid_workflow");
+
+  return change(context.get("tenant"), { type: "remove", ...input.data });
+});
+
+async function change(tenant: Tenant, update: WorkflowChange) {
+  const current = await tenant.workflows();
+  const seed = current.source === "deployment" ? current.githubActions : undefined;
+  const result = await tenant.store.changeWorkflows(update, seed);
+
+  if (result.status !== "changed") {
+    const [status, code] = refusals[result.status];
+
+    return failure(status, code);
+  }
+
+  return privateJson(workflowView({ source: "runtime", githubActions: result.githubActions }));
+}

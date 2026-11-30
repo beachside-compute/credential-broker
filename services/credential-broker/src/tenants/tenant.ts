@@ -3,7 +3,7 @@ import { githubActionsPrincipal } from "../auth/github-oidc";
 import type { Principal } from "../auth";
 import { trustedPrincipal } from "../auth/trusted-issuer";
 import { parseConfig, tenantConfigFor } from "../config";
-import type { BrokerConfig, TrustedIssuer } from "../config";
+import type { BrokerConfig, GithubActionsPolicy, TrustedIssuer } from "../config";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
 import type { GrantRegistry, TenantKeyState } from "../grants/registry";
 import { tokenHash } from "../grants/tokens";
@@ -33,6 +33,13 @@ export interface Tenant {
   orchestrator(request: Request): Promise<Principal | undefined>;
   hasIssuerKey(): Promise<boolean>;
   trustedIssuers(): TrustedIssuer[];
+  /** The GitHub Actions policy in force, and whether it still comes from `BROKER_CONFIG`. */
+  workflows(): Promise<TenantWorkflows>;
+}
+
+export interface TenantWorkflows {
+  source: "deployment" | "runtime";
+  githubActions: GithubActionsPolicy | undefined;
 }
 
 const keyrings = new WeakMap<
@@ -111,23 +118,38 @@ function hostedTenant(env: Env, id: string): Tenant {
 
       return (
         (await trustedRole(env, token, id, "issuer", request.url)) ??
-        githubActionsPrincipal(token, await getConfig())
+        githubActionsPrincipal(token, async () => (await getConfig()).githubActions)
       );
     },
     hasIssuerKey: () => store.hasRoleKey("issuer"),
     trustedIssuers: () => applicableIssuers(env, id),
+    workflows: async () => ({
+      source: "runtime",
+      githubActions: (await getConfig()).githubActions,
+    }),
   };
 }
 
 function builtInTenant(env: Env): Tenant {
   let store: DurableObjectStub<GrantRegistry> | undefined;
   let config: BrokerConfig | undefined;
+  let workflows: Promise<TenantWorkflows> | undefined;
   const getConfig = async () => (config ??= deploymentConfig(env));
+  const registry = () => (store ??= tenantStore(env, defaultTenant));
+
+  const getWorkflows = () =>
+    (workflows ??= registry()
+      .storedWorkflows()
+      .then((stored) =>
+        stored.managed
+          ? { source: "runtime", githubActions: stored.githubActions }
+          : { source: "deployment", githubActions: deploymentConfig(env).githubActions },
+      ));
 
   return {
     id: defaultTenant,
     get store() {
-      return (store ??= tenantStore(env, defaultTenant));
+      return registry();
     },
     config: getConfig,
     async keyring() {
@@ -141,18 +163,23 @@ function builtInTenant(env: Env): Tenant {
       return Boolean(token && (await trustedRole(env, token, defaultTenant, "admin", request.url)));
     },
     async orchestrator(request) {
-      const config = await getConfig();
+      await getConfig();
       const token = authenticationToken(request);
 
       return (
         (token && (await trustedRole(env, token, defaultTenant, "issuer", request.url))) ||
-        orchestrator(request, config, env.BROKER_ISSUER_KEY)
+        orchestrator(
+          request,
+          async () => (await getWorkflows()).githubActions,
+          env.BROKER_ISSUER_KEY,
+        )
       );
     },
     async hasIssuerKey() {
       return Boolean(env.BROKER_ISSUER_KEY);
     },
     trustedIssuers: () => applicableIssuers(env, defaultTenant),
+    workflows: getWorkflows,
   };
 }
 

@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/durable-sqlite";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import migrations from "../../drizzle/migrations";
 import type { Principal } from "../auth";
-import type { RequestLimits, TenantConfig } from "../config";
+import type { GithubActionsPolicy, RequestLimits, TenantConfig } from "../config";
 import type { CredentialReference, EncryptedCredential } from "../credentials/source";
 import type {
   IntegrationRevision,
@@ -25,6 +25,8 @@ import * as integrationStore from "../registry/integrations";
 import * as grantStore from "../registry/grants";
 import * as canaryStore from "../registry/canaries";
 import * as requestStore from "../registry/requests";
+import * as workflowStore from "../registry/workflows";
+import type { WorkflowChange } from "../registry/workflows";
 
 export type {
   Authorization,
@@ -109,6 +111,14 @@ export class GrantRegistry extends DurableObject {
 
   setStoredConfig(config: TenantConfig) {
     return tenantKeys.setStoredConfig(this.store, config);
+  }
+
+  storedWorkflows() {
+    return workflowStore.storedWorkflows(this.store);
+  }
+
+  changeWorkflows(change: WorkflowChange, seed: GithubActionsPolicy | undefined) {
+    return workflowStore.changeWorkflows(this.store, change, seed);
   }
 
   destroy() {

@@ -55,6 +55,8 @@ export {
   type BrokerTenantConfigInput,
   type BrokerRequestLimit,
   type BrokerWorkflowPolicy,
+  type BrokerWorkflowInput,
+  type BrokerWorkflows,
 } from "./admin.js";
 
 export type {
