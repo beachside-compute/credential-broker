@@ -1329,6 +1329,17 @@ test(
   },
 );
 
+const resetUpload = z.object({ cause: z.object({ code: z.enum(["ECONNRESET", "EPIPE"]) }) });
+
+/** workerd refuses before reading the body, so the client may see the 401 or a reset upload. */
+async function refusedUpload(token: string) {
+  try {
+    assert.equal((await admin("/integrations", "POST", "x".repeat(20_000), token)).status, 401);
+  } catch (error) {
+    if (!resetUpload.safeParse(error).success) throw error;
+  }
+}
+
 test("separates administration, issuance, OIDC and sandbox access", async () => {
   const sample = JSON.stringify({
     id: "new-ai",
@@ -1341,7 +1352,7 @@ test("separates administration, issuance, OIDC and sandbox access", async () => 
 
   for (const denied of [apiKey, oidc, sandbox, rootKeyA]) {
     assert.equal((await admin("/integrations", "GET", undefined, denied)).status, 401);
-    assert.equal((await admin("/integrations", "POST", "x".repeat(20_000), denied)).status, 401);
+    await refusedUpload(denied);
   }
 
   assert.equal((await issue(["openai"], adminKey)).status, 401);
