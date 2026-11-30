@@ -10,7 +10,7 @@ export type WorkflowChange =
 
 export type StoredWorkflows =
   | { managed: false }
-  | { managed: true; githubActions: GithubActionsPolicy | undefined };
+  | { managed: true; githubActions: GithubActionsPolicy | undefined; audience?: string };
 
 export type WorkflowChangeResult =
   | { status: "changed"; githubActions: GithubActionsPolicy | undefined }
@@ -27,7 +27,14 @@ export function storedWorkflows(store: RegistryStore): StoredWorkflows {
 
   const row = store.db.select().from(githubActionsPolicy).get();
 
-  return row ? { managed: true, githubActions: row.policy ?? undefined } : { managed: false };
+  if (!row) return { managed: false };
+
+  // An emptied list keeps its audience, so re-adding a workflow needs no `--audience`.
+  return {
+    managed: true,
+    githubActions: row.policy?.workflows.length ? row.policy : undefined,
+    audience: row.policy?.audience,
+  };
 }
 
 /** Apply one change. The built-in broker starts from its deployment policy, `seed`, the first time. */
@@ -40,7 +47,7 @@ export function changeWorkflows(
   const stored = storedWorkflows(store);
   const current = stored.managed ? stored.githubActions : seed;
   let workflows = [...(current?.workflows ?? [])];
-  let audience = current?.audience;
+  let audience = current?.audience ?? (stored.managed ? stored.audience : undefined);
 
   if (change.type === "add") {
     const required = hosted && `beachside-broker:${hosted.id}`;
@@ -75,7 +82,7 @@ export function changeWorkflows(
       .set({ config: { ...hosted.config, githubActions } })
       .run();
   } else {
-    const row = { id: 1, policy: githubActions ?? null, updatedAt: Date.now() };
+    const row = { id: 1, policy: audience ? { audience, workflows } : null, updatedAt: Date.now() };
     store.db
       .insert(githubActionsPolicy)
       .values(row)

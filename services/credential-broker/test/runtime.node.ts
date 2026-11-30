@@ -512,6 +512,15 @@ describe("credential broker running in workerd", () => {
     assert.equal((await admin(`/workflows?${query}`, "DELETE")).status, 200);
     assert.equal((await admin(`/workflows?${query}`, "DELETE")).status, 404);
     assert.equal((await issue(["openai"], authority)).status, 401);
+
+    const both = new URLSearchParams({ workflowRef: policy.workflowRef });
+    assert.equal((await admin(`/workflows?${both}`, "DELETE")).status, 200);
+
+    assert.deepEqual(await listing(), { source: "runtime", audience: null, workflows: [] });
+
+    for (const workflow of [policy, reusablePolicy])
+      assert.equal((await admin("/workflows", "POST", JSON.stringify({ workflow }))).status, 200);
+
     assert.deepEqual(await listing(), {
       source: "runtime",
       audience,

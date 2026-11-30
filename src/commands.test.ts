@@ -211,7 +211,7 @@ test("adds a workflow by repository and file, looking up GitHub's numeric IDs", 
         return Response.json({ id: 102, owner: { id: 200 } });
       }
 
-      bodies.push(await request.json());
+      bodies.push(request.method === "DELETE" ? url.search : await request.json());
 
       return Response.json({ source: "runtime", audience: "broker", workflows: [] });
     },
@@ -247,7 +247,12 @@ test("adds a workflow by repository and file, looking up GitHub's numeric IDs", 
         },
       },
     ]);
-    expect(await runBrokerCli([...args, "--event", "pull_request"], io)).toBe(2);
+    const remove = ["workflow", "delete", "beachside-compute/cloud", "pr-review.yml"];
+
+    expect(await runBrokerCli([...remove, "--ref", "refs/tags/v1", "--event", "push"], io)).toBe(0);
+    expect(bodies.at(-1)).toBe(
+      `?${new URLSearchParams({ workflowRef: "beachside-compute/cloud/.github/workflows/pr-review.yml@refs/tags/v1", event: "push" })}`,
+    );
   } finally {
     await server.stop(true);
   }
