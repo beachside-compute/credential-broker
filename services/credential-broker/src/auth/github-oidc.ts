@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import { z } from "zod";
-import type { BrokerConfig } from "../config";
+import type { GithubActionsPolicy } from "../config";
 import type { Principal } from ".";
 
 const issuer = "https://token.actions.githubusercontent.com";
@@ -11,27 +11,30 @@ const runId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 
 export async function githubActionsPrincipal(
   token: string,
-  config: BrokerConfig,
+  load: () => Promise<GithubActionsPolicy | undefined>,
 ): Promise<Principal | undefined> {
-  if (!config.githubActions || token.split(".").length !== 3) return;
+  if (token.split(".").length !== 3 || !hasGithubIssuer(token)) return;
+
+  // A store failure surfaces as unavailable, not as a refused identity.
+  const policy = await load();
+
+  if (!policy) return;
 
   try {
-    if (decodeJwt(token).iss !== issuer) return;
-
     const { payload } = await jwtVerify(token, githubKeys, {
       issuer,
-      audience: config.githubActions.audience,
+      audience: policy.audience,
       algorithms: ["RS256"],
       requiredClaims: ["exp", "iat", "sub"],
       maxTokenAge: 600,
     });
 
-    if (payload.aud !== config.githubActions.audience) return;
+    if (payload.aud !== policy.audience) return;
     const run = runId.safeParse(payload.run_id);
 
     if (!run.success) return;
 
-    const matching = config.githubActions.workflows.filter(
+    const matching = policy.workflows.filter(
       (policy) =>
         payload.repository_id === policy.repositoryId &&
         payload.repository_owner_id === policy.repositoryOwnerId &&
@@ -54,5 +57,13 @@ export async function githubActionsPrincipal(
     };
   } catch {
     return;
+  }
+}
+
+function hasGithubIssuer(token: string) {
+  try {
+    return decodeJwt(token).iss === issuer;
+  } catch {
+    return false;
   }
 }

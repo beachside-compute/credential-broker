@@ -358,6 +358,21 @@ test("host selection isolates authorization, data keys, credentials and limits",
       ).status,
       204,
     );
+    assert.deepEqual((await client.workflows.remove(policy.workflowRef)).workflows, []);
+    await error(
+      await issue(a, await jwt(config.githubActions.audience)),
+      401,
+      "orchestrator_authentication_required",
+    );
+    await assert.rejects(client.workflows.add(policy, { audience: "other" }), {
+      code: "CONFLICT",
+    });
+    assert.deepEqual(await client.workflows.add(policy), {
+      source: "runtime",
+      audience: `beachside-broker:${tenantA}`,
+      workflows: [policy],
+    });
+    assert.equal((await client.config()).limits.model.requestsPerMinute, 1);
     assert.equal((await issue(a, await jwt(config.githubActions.audience))).status, 201);
     await error(
       await issue(b, await jwt(config.githubActions.audience)),

@@ -1,4 +1,4 @@
-import type { BrokerConfig } from "../config";
+import type { GithubActionsPolicy } from "../config";
 import { bearer } from "../grants/tokens";
 import { matchesKey } from "./api-key";
 import { githubActionsPrincipal } from "./github-oidc";
@@ -17,7 +17,7 @@ export async function administrator(request: Request, key: string | undefined): 
 
 export async function orchestrator(
   request: Request,
-  config: BrokerConfig,
+  githubActions: () => Promise<GithubActionsPolicy | undefined>,
   apiKey: string | undefined,
 ): Promise<Principal | undefined> {
   const token = authenticationToken(request);
@@ -26,7 +26,7 @@ export async function orchestrator(
 
   if (await matchesKey(apiKey, token)) return { kind: "api-key", owner: "broker-api-key" };
 
-  return githubActionsPrincipal(token, config);
+  return githubActionsPrincipal(token, githubActions);
 }
 
 export function authenticationToken(request: Request): string | undefined {

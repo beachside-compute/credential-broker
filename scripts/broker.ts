@@ -13,7 +13,17 @@ import { resolveSecret } from "../src/secret-ref.js";
 const root = resolve(import.meta.dir, "..");
 
 /** Options that take a value, so their value is never mistaken for the command. */
-const valueOptions = new Set(["--url", "--provider", "--ttl", "--label", "--worker-secret"]);
+const valueOptions = new Set([
+  "--url",
+  "--provider",
+  "--ttl",
+  "--label",
+  "--worker-secret",
+  "--ref",
+  "--event",
+  "--audience",
+  "--job-workflow",
+]);
 
 /** The command words, skipping options and their values. */
 function commandWords(args: readonly string[]): string[] {

@@ -560,7 +560,52 @@ export function createCredentialBrokerAdmin(options: CredentialBrokerAdminOption
         );
       },
     },
-    /** The deployment's GitHub Actions trust policy. Worker secret binding names stay private. */
+    /** GitHub Actions workflows allowed to issue grants with their OIDC tokens. */
+    workflows: {
+      async list(call: BrokerRequestOptions = {}): Promise<BrokerWorkflows> {
+        return json("/v1/admin/workflows", "GET", 200, call, workflowListing);
+      },
+      /**
+       * Trust a workflow, replacing the entry for the same repository, workflow, job workflow and
+       * event. The built-in broker copies its `BROKER_CONFIG` workflows on the first change, then
+       * ignores them. `audience` is needed only when no workflow is trusted yet.
+       */
+      async add(
+        workflow: BrokerWorkflowInput,
+        options: { audience?: string } & BrokerRequestOptions = {},
+      ): Promise<BrokerWorkflows> {
+        const { audience, ...call } = options;
+
+        return json(
+          "/v1/admin/workflows",
+          "POST",
+          200,
+          call,
+          workflowListing,
+          JSON.stringify({ audience, workflow }),
+          workflow.workflowRef,
+        );
+      },
+      /** Stop trusting a workflow ref, for one event or all of them. */
+      async remove(
+        workflowRef: string,
+        options: { event?: BrokerWorkflowInput["event"] } & BrokerRequestOptions = {},
+      ): Promise<BrokerWorkflows> {
+        const { event, ...call } = options;
+        const query = new URLSearchParams({ workflowRef, ...(event && { event }) });
+
+        return json(
+          `/v1/admin/workflows?${query}`,
+          "DELETE",
+          200,
+          call,
+          workflowListing,
+          undefined,
+          workflowRef,
+        );
+      },
+    },
+    /** The GitHub Actions trust policy in force. Worker secret binding names stay private. */
     async config(call: BrokerRequestOptions = {}): Promise<BrokerDeploymentConfig> {
       return json("/v1/admin/config", "GET", 200, call, deploymentConfig);
     },
@@ -578,24 +623,36 @@ export function createCredentialBrokerAdmin(options: CredentialBrokerAdminOption
   };
 }
 
+export interface BrokerWorkflowInput {
+  readonly repositoryId: string;
+  readonly repositoryOwnerId: string;
+  readonly repository: string;
+  readonly ref: string;
+  readonly workflowRef: string;
+  readonly jobWorkflowRef?: string;
+  readonly event: (typeof workflowEvents)[number];
+  readonly integrations: readonly string[];
+}
+
+export const workflowEvents = [
+  "push",
+  "schedule",
+  "workflow_dispatch",
+  "workflow_run",
+  "pull_request_target",
+] as const;
+
+export interface BrokerWorkflows {
+  /** `deployment` until an admin first changes the built-in broker's workflows. */
+  readonly source: "deployment" | "runtime";
+  readonly audience: string | null;
+  readonly workflows: readonly BrokerWorkflowPolicy[];
+}
+
 export interface BrokerTenantConfigInput {
   readonly githubActions?: {
     readonly audience: string;
-    readonly workflows: readonly {
-      readonly repositoryId: string;
-      readonly repositoryOwnerId: string;
-      readonly repository: string;
-      readonly ref: string;
-      readonly workflowRef: string;
-      readonly jobWorkflowRef?: string;
-      readonly event:
-        | "push"
-        | "schedule"
-        | "workflow_dispatch"
-        | "workflow_run"
-        | "pull_request_target";
-      readonly integrations: readonly string[];
-    }[];
+    readonly workflows: readonly BrokerWorkflowInput[];
   };
   readonly limits?: Readonly<
     Record<string, Partial<Pick<BrokerRequestLimit, "requestsPerMinute" | "concurrentRequests">>>
@@ -607,6 +664,8 @@ export interface BrokerDeploymentConfig {
     readonly audience: string;
     readonly workflows: readonly BrokerWorkflowPolicy[];
   } | null;
+  /** Absent from brokers that predate runtime workflow management. */
+  readonly githubActionsSource?: BrokerWorkflows["source"];
   readonly workerSecretBindings: number;
   readonly issuerKey: boolean;
   readonly trustedIssuers?: readonly {
@@ -659,6 +718,7 @@ function deploymentConfig(reply: JsonReply): BrokerDeploymentConfig {
   const shared = {
     workerSecretBindings,
     issuerKey,
+    ...workflowSource(reply),
     ...requestLimits(reply),
     ...trustedIssuerConfig(reply),
   };
@@ -682,6 +742,29 @@ function deploymentConfig(reply: JsonReply): BrokerDeploymentConfig {
     },
     ...shared,
   };
+}
+
+function workflowSource(reply: JsonReply): Pick<BrokerDeploymentConfig, "githubActionsSource"> {
+  if (!("githubActionsSource" in reply)) return {};
+  const source = reply.githubActionsSource;
+
+  if (source !== "deployment" && source !== "runtime") throw invalidResponse();
+
+  return { githubActionsSource: source };
+}
+
+function workflowListing(reply: JsonReply): BrokerWorkflows {
+  if (!("source" in reply && "audience" in reply && "workflows" in reply)) throw invalidResponse();
+  const { source, audience, workflows } = reply;
+
+  if (
+    (source !== "deployment" && source !== "runtime") ||
+    (audience !== null && typeof audience !== "string") ||
+    !Array.isArray(workflows)
+  )
+    throw invalidResponse();
+
+  return { source, audience, workflows: workflows.map(workflowPolicy) };
 }
 
 function trustedIssuerConfig(reply: JsonReply): Pick<BrokerDeploymentConfig, "trustedIssuers"> {
@@ -774,7 +857,16 @@ const adminMessages = {
   tenant_key_changed: () => "The tenant encryption key changed during the write. Retry the request",
   invalid_config: () => "The broker rejected the hosted tenant configuration",
   config_managed_by_deployment: () =>
-    "Set this broker's configuration in BROKER_CONFIG and redeploy",
+    `Set this broker's request limits in BROKER_CONFIG and redeploy. Manage workflows with \`${hint("workflow add")}\``,
+  invalid_workflow: () =>
+    "The broker rejected the workflow. Check the repository, workflow file, ref, event and integration IDs",
+  workflow_audience_required: () =>
+    "No workflow is trusted yet. Pass --audience with the audience your workflows request tokens for",
+  workflow_audience_mismatch: () =>
+    "The audience differs from the one this broker's workflows use. Omit --audience",
+  workflow_limit: () => "The broker already trusts its limit of 32 workflows",
+  workflow_not_found: (ref) =>
+    `No trusted workflow matches ${ref}. List them with \`${hint("workflow list")}\``,
   invalid_issuer_permissions: () => "The broker rejected the issuer allowlist",
   credential_unavailable: () =>
     "The Worker secret binding is not declared in BROKER_CONFIG.workerSecretBindings or has no value on the deployment",

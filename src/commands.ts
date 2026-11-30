@@ -8,7 +8,10 @@ import {
   type BrokerIntegrationCredential,
   type BrokerIntegrationKind,
   type BrokerIntegrationInput,
+  type BrokerWorkflowInput,
   type BrokerWorkflowPolicy,
+  type BrokerWorkflows,
+  workflowEvents,
 } from "./admin.js";
 import { normalizeEndpoint, normalizeEndpointValues } from "./endpoint.js";
 import { integrationDefinition, integrationKindNames } from "./integrations.js";
@@ -66,6 +69,12 @@ Broker
   status                                   Check the URL and key: role, limits and counts
   config show                              Show the GitHub Actions trust policy (admin)
 
+GitHub Actions workflows that may issue grants (admin key)
+  workflow list
+  workflow add <owner/repo> <workflow.yml> <integration...> --event <event> [--ref <ref>]
+               [--job-workflow <owner/repo/.github/workflows/file.yml@ref>] [--audience <aud>]
+  workflow delete <owner/repo> <workflow.yml> [--ref <ref>] [--event <event>]
+
 Integrations (admin key)
   integration setup [--no-allow-issue]     Add an integration with a guided prompt
   integration list
@@ -110,6 +119,8 @@ Options
 Keys come from BEACHSIDE_BROKER_ADMIN_KEY and BEACHSIDE_BROKER_ISSUER_KEY, as values or
 env:NAME, op://, bws:// or pass:// references.
 Durations are seconds or a number with s, m, h or d, from 1s to 7d. Grants default to 15m.
+Workflow events: ${workflowEvents.join(", ")}. --ref defaults to refs/heads/main. --audience is
+needed only for the first workflow. GH_TOKEN or GITHUB_TOKEN looks up private repository IDs.
 Alert --to URLs and --header values may be op://, bws:// or pass:// references.
 Pipe one credential to --secret-stdin. --config-stdin takes {"endpoint", "credential"} JSON,
 --credentials-stdin a JSON map of header names to replacement secrets.
@@ -290,6 +301,10 @@ function parseCommandOptions(args: string[]) {
         to: { type: "string" },
         "to-stdin": { type: "boolean" },
         header: { type: "string", multiple: true },
+        ref: { type: "string" },
+        event: { type: "string" },
+        audience: { type: "string" },
+        "job-workflow": { type: "string" },
       },
     });
   } catch {
@@ -337,6 +352,9 @@ async function endpointFromStdin(id: string): Promise<BrokerIntegrationInput> {
 const allowedFlags = {
   status: [],
   "config show": [],
+  "workflow list": [],
+  "workflow add": ["ref", "event", "audience", "job-workflow"],
+  "workflow delete": ["ref", "event"],
   "integration setup": ["no-allow-issue"],
   "integration list": [],
   "integration show": [],
@@ -456,6 +474,103 @@ function grantLines(grants: readonly BrokerGrantSummary[], withOwner: boolean): 
       ...(withOwner ? [grant.owner ?? "-"] : []),
     ]),
   ]);
+}
+
+function workflowTarget(
+  repository: string | undefined,
+  file: string | undefined,
+  ref = "refs/heads/main",
+) {
+  if (!repository || !/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repository))
+    return usageError("Pass the repository as owner/name");
+
+  const name = file?.replace(/^\.github\/workflows\//, "");
+
+  if (!name || !/^[A-Za-z0-9_.-]+\.ya?ml$/.test(name))
+    return usageError("Pass the workflow file name, such as pr-review.yml");
+
+  if (!/^refs\/(heads|tags)\/[^\s*?[\]]+$/.test(ref))
+    return usageError("--ref takes a branch or tag ref, such as refs/heads/main");
+
+  return { repository, ref, workflowRef: `${repository}/.github/workflows/${name}@${ref}` };
+}
+
+function workflowEvent<Required extends boolean>(
+  value: string | undefined,
+  required: Required,
+): Required extends true ? BrokerWorkflowInput["event"] : BrokerWorkflowInput["event"] | undefined;
+function workflowEvent(value: string | undefined, required: boolean) {
+  if (value === undefined && !required) return undefined;
+  const event = workflowEvents.find((name) => name === value);
+
+  return event ?? usageError(`--event takes one of ${workflowEvents.join(", ")}`);
+}
+
+/** GitHub's numeric IDs pin the policy to this repository even if its name is later reused. */
+async function repositoryIds(repository: string, env: CliIo["env"]) {
+  const api = env.GITHUB_API_URL ?? "https://api.github.com";
+  const token = env.GH_TOKEN ?? env.GITHUB_TOKEN;
+  let response: Response;
+
+  try {
+    response = await fetch(new URL(`repos/${repository}`, `${api.replace(/\/$/, "")}/`), {
+      headers: {
+        accept: "application/vnd.github+json",
+        ...(token && { authorization: `Bearer ${await secretFlag(token, "GH_TOKEN", env)}` }),
+      },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new CredentialBrokerError(
+      "UNAVAILABLE",
+      "Could not reach GitHub to look up the repository",
+    );
+  }
+
+  const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined;
+
+  if (
+    body &&
+    typeof body === "object" &&
+    "id" in body &&
+    typeof body.id === "number" &&
+    "owner" in body &&
+    body.owner &&
+    typeof body.owner === "object" &&
+    "id" in body.owner &&
+    typeof body.owner.id === "number"
+  )
+    return { repositoryId: String(body.id), repositoryOwnerId: String(body.owner.id) };
+
+  throw new CredentialBrokerError(
+    response.status === 404 ? "NOT_FOUND" : "UNAVAILABLE",
+    response.status === 404
+      ? `GitHub has no repository ${repository} visible to this token. Set GH_TOKEN for a private repository`
+      : `GitHub did not return the IDs of ${repository}`,
+  );
+}
+
+function workflowLines(listing: BrokerWorkflows): string {
+  const source =
+    listing.source === "deployment"
+      ? "from BROKER_CONFIG until the first workflow change"
+      : "managed with workflow commands";
+
+  if (!listing.workflows.length)
+    return `No trusted workflows (${source}). Add one with \`${hint("workflow add <owner/repo> <workflow.yml> <integration...> --event <event>")}\`.`;
+
+  return [
+    `audience  ${listing.audience}  (${source})`,
+    table([
+      ["WORKFLOW", "EVENT", "INTEGRATIONS"],
+      ...listing.workflows.map((workflow) => [
+        policyText(workflow.workflowRef) +
+          (workflow.jobWorkflowRef ? ` -> ${policyText(workflow.jobWorkflowRef)}` : ""),
+        policyText(workflow.event),
+        policyText(workflow.integrations),
+      ]),
+    ]),
+  ].join("\n");
 }
 
 function policyText(value: BrokerWorkflowPolicy[string]): string {
@@ -716,7 +831,7 @@ export async function runBrokerCli(args: readonly string[], io: CliIo): Promise<
           [
             `issuer key            ${config.issuerKey ? "configured" : "not configured"}`,
             `worker secrets        ${config.workerSecretBindings}`,
-            `github actions        ${config.githubActions ? `audience ${config.githubActions.audience}` : "not configured"}`,
+            `github actions        ${config.githubActions ? `audience ${config.githubActions.audience}` : "not configured"}${config.githubActionsSource === "runtime" ? " (managed with workflow commands)" : ""}`,
             ...workflows.map(
               (workflow) =>
                 `  ${policyText(workflow.workflowRef)} (${policyText(workflow.event)}): ${policyText(workflow.integrations)}`,
@@ -733,6 +848,51 @@ export async function runBrokerCli(args: readonly string[], io: CliIo): Promise<
               : []),
           ].join("\n"),
         );
+
+        return 0;
+      }
+
+      case "workflow list": {
+        noPositionals(operands);
+        const listing = await (await adminKey()).workflows.list();
+        print(listing, workflowLines(listing));
+
+        return 0;
+      }
+
+      case "workflow add": {
+        const [repository, file, ...ids] = operands;
+        const target = workflowTarget(repository, file, values.ref);
+        const integrations = integrationIds(ids, true);
+        const event = workflowEvent(values.event, true);
+        const admin = await adminKey();
+        const { repositoryId, repositoryOwnerId } = await repositoryIds(target.repository, io.env);
+
+        const listing = await admin.workflows.add(
+          {
+            repositoryId,
+            repositoryOwnerId,
+            ...target,
+            ...(values["job-workflow"] && { jobWorkflowRef: values["job-workflow"] }),
+            event,
+            integrations,
+          },
+          { audience: values.audience },
+        );
+
+        print(listing, workflowLines(listing));
+
+        return 0;
+      }
+
+      case "workflow delete": {
+        const [repository, file, ...extra] = operands;
+
+        if (extra.length) usageError("Pass the repository and the workflow file");
+        const { workflowRef } = workflowTarget(repository, file, values.ref);
+        const event = workflowEvent(values.event, false);
+        const listing = await (await adminKey()).workflows.remove(workflowRef, { event });
+        print(listing, workflowLines(listing));
 
         return 0;
       }

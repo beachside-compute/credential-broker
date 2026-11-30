@@ -24,20 +24,12 @@ installs its tools on the base image.
 | Variable | `PR_REVIEW_MODEL`           | Optional override for `deepseek/deepseek-v4.1-flash-1017`. |
 
 The runner uses GitHub Actions OIDC to obtain a short-lived grant. The broker's GitHub
-integration needs Contents read and Pull requests write for Credential Broker. Add this rule to
-the existing `githubActions.workflows` array in the broker configuration and keep its
-existing audience.
+integration needs Contents read and Pull requests write for Credential Broker. Trust the
+workflow from the broker's deployment checkout:
 
-```json
-{
-  "repositoryId": "1464816348",
-  "repositoryOwnerId": "353477479",
-  "repository": "beachside-compute/credential-broker",
-  "ref": "refs/heads/main",
-  "workflowRef": "beachside-compute/credential-broker/.github/workflows/pr-review.yml@refs/heads/main",
-  "event": "pull_request_target",
-  "integrations": ["github-review", "kilo"]
-}
+```sh
+bun run broker workflow add beachside-compute/credential-broker pr-review.yml github-review kilo \
+  --event pull_request_target
 ```
 
 Once the workflows are on the default branch, run **PR review maintenance** manually to

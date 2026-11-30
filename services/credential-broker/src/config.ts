@@ -21,7 +21,7 @@ export const workerSecretBinding = z.templateLiteral([
 
 const id = z.string().regex(/^[1-9][0-9]{0,19}$/);
 
-const workflowPolicy = z
+export const workflowPolicy = z
   .strictObject({
     repositoryId: id,
     repositoryOwnerId: id,
@@ -46,6 +46,29 @@ const workflowPolicy = z
     }
   });
 
+export type WorkflowPolicy = z.infer<typeof workflowPolicy>;
+
+export const workflowAudience = z.string().min(1).max(256);
+
+export const maxWorkflows = 32;
+
+const githubActionsPolicy = z.strictObject({
+  audience: workflowAudience,
+  workflows: z.array(workflowPolicy).min(1).max(maxWorkflows),
+});
+
+export type GithubActionsPolicy = z.infer<typeof githubActionsPolicy>;
+
+/** Two policies with the same key match the same tokens, so they are one entry. */
+export function sameWorkflow(a: WorkflowPolicy, b: WorkflowPolicy) {
+  return (
+    a.repositoryId === b.repositoryId &&
+    a.workflowRef === b.workflowRef &&
+    a.jobWorkflowRef === b.jobWorkflowRef &&
+    a.event === b.event
+  );
+}
+
 const limitOverride = z.strictObject({
   requestsPerMinute: z.int().min(1).max(100_000).optional(),
   concurrentRequests: z.int().min(1).max(1_000).optional(),
@@ -68,12 +91,7 @@ const tenantConfiguration = z.strictObject({
     .record(integrationId, limitOverride)
     .refine((limits) => Object.keys(limits).length <= 100)
     .optional(),
-  githubActions: z
-    .strictObject({
-      audience: z.string().min(1).max(256),
-      workflows: z.array(workflowPolicy).min(1).max(32),
-    })
-    .optional(),
+  githubActions: githubActionsPolicy.optional(),
 });
 
 export type TenantConfig = z.infer<typeof tenantConfiguration>;
