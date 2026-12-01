@@ -141,12 +141,23 @@ export async function renew(
 ): Promise<Renewal> {
   const now = Date.now();
 
-  const renewed = store.db
-    .update(grants)
-    .set({ expiresAt })
-    .where(and(eq(grants.id, id), grantScope(store, principal), gt(grants.expiresAt, now)))
-    .returning()
-    .get();
+  const live = and(eq(grants.id, id), grantScope(store, principal), gt(grants.expiresAt, now));
+
+  // A tenant above a lowered cap keeps its grants until they expire, but cannot extend them.
+  const cap = store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota?.activeGrants;
+
+  if (cap !== undefined) {
+    const { active } = store.db
+      .select({ active: count() })
+      .from(grants)
+      .where(gt(grants.expiresAt, now))
+      .get()!;
+
+    if (active > cap && store.db.select({ id: grants.id }).from(grants).where(live).get())
+      return { status: "limit" };
+  }
+
+  const renewed = store.db.update(grants).set({ expiresAt }).where(live).returning().get();
 
   if (!renewed) return { status: "not_found", trip: tripCanary(store, { id }, request) };
 

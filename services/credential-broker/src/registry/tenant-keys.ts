@@ -258,8 +258,9 @@ export function quota(store: RegistryStore): TenantQuota {
   return store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota ?? {};
 }
 
-export function setQuota(store: RegistryStore, quota: TenantQuota): void {
-  store.db.update(tenant).set({ quota }).run();
+/** False when the tenant's registry has been erased. */
+export function setQuota(store: RegistryStore, quota: TenantQuota): boolean {
+  return store.db.update(tenant).set({ quota }).returning({ id: tenant.id }).all().length > 0;
 }
 
 export async function destroy(store: RegistryStore): Promise<void> {

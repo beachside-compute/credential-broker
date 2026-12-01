@@ -906,6 +906,13 @@ test("private platform bindings work with public platform HTTP off", async () =>
   }
 });
 
+/** Waits out the end of a minute, so per-minute counts checked next share one window. */
+async function freshMinute() {
+  const left = 60_000 - (Date.now() % 60_000);
+
+  if (left < 15_000) await new Promise((resolve) => setTimeout(resolve, left + 100));
+}
+
 test("a platform quota caps one tenant's grants and brokered requests", async () => {
   const { runtime, call, seed, issue } = fixture(true, true, undefined, true);
 
@@ -938,6 +945,8 @@ test("a platform quota caps one tenant's grants and brokered requests", async ()
 
     const other = grantToken.parse(await (await issue(b, right.issuerKey)).json());
 
+    await freshMinute();
+
     assert.equal((await call(a, gatewayPath, first.token, "POST")).status, 200);
     await error(await call(a, gatewayPath, second.token, "POST"), 429, "tenant_request_limit");
     assert.equal((await call(b, gatewayPath, other.token, "POST")).status, 200);
@@ -951,7 +960,14 @@ test("a platform quota caps one tenant's grants and brokered requests", async ()
       /tenant_not_found/,
     );
 
+    const renew = (id: string) =>
+      call(a, `/v1/grants/${id}/renew`, left.issuerKey, "POST", { ttlSeconds: 600 });
+
+    await CONTROL.setQuota({ id: tenantA, quota: { activeGrants: 1 } });
+    await error(await renew(first.id), 429, "grant_limit");
+
     await CONTROL.setQuota({ id: tenantA, quota: {} });
+    assert.equal((await renew(first.id)).status, 200);
     assert.equal((await issue(a, left.issuerKey)).status, 201);
     assert.equal((await call(a, gatewayPath, second.token, "POST")).status, 200);
   } finally {

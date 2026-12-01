@@ -134,7 +134,7 @@ export async function setTenantQuota(
   const { quota } = input(quotaInput, request, "invalid_tenant_quota");
 
   return auditOperation(env, actor, id, "set_quota", async () => {
-    await (await operableTenant(env, id)).setQuota(quota);
+    if (!(await (await operableTenant(env, id)).setQuota(quota))) return tenantNotFound();
 
     return { id, quota };
   });

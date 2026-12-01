@@ -62,7 +62,8 @@ export interface GrantSummary {
 
 export type Renewal =
   | { status: "renewed"; grant: GrantSummary }
-  | { status: "not_found"; trip?: Trip };
+  | { status: "not_found"; trip?: Trip }
+  | { status: "limit" };
 
 export type CanaryMatch = { hash: string } | { id: string };
 

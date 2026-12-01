@@ -270,6 +270,8 @@ app.post("/v1/grants/:id/renew", async (context) => {
       return failure(404, "grant_not_found");
     }
 
+    if (result.status === "limit") return failure(429, "grant_limit");
+
     return privateJson(grantView(result.grant, false));
   });
 });
