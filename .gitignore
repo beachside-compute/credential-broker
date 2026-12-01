@@ -30,4 +30,5 @@ coverage/
 .roo/
 .windsurf/
 wrangler.deploy.*.json
+wrangler.dev.*.json
 wrangler.local.jsonc
