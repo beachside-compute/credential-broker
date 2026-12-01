@@ -143,6 +143,28 @@ export type BrokerConfig = z.infer<typeof configuration>;
 
 let cachedConfig: { raw: string; hosted: boolean; config: BrokerConfig } | undefined;
 
+export class LoopbackIssuerDeploymentError extends Error {
+  constructor() {
+    super(
+      "Plain HTTP trusted issuers on localhost work only under wrangler dev; deploy HTTPS issuers",
+    );
+  }
+}
+
+/** Refuses settings that only make sense locally, such as a loopback issuer, before a deploy. */
+export function deploymentConfig(raw: string, hosted: boolean): BrokerConfig {
+  const config = parseConfig(raw, hosted);
+
+  if (
+    config.trustedIssuers?.some(
+      ({ issuer, jwksUri }) => !issuer.startsWith("https:") || !jwksUri.startsWith("https:"),
+    )
+  )
+    throw new LoopbackIssuerDeploymentError();
+
+  return config;
+}
+
 export class HostedIssuerConfigurationError extends Error {
   constructor() {
     super("Unpinned trusted issuers require BROKER_TENANT_DOMAIN");

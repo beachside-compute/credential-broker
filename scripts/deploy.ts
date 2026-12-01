@@ -16,7 +16,8 @@ import { CredentialBrokerError } from "../src/transport.js";
 import { brokerHosts, wranglerHostConfig } from "../services/credential-broker/src/tenants/hosts";
 import {
   HostedIssuerConfigurationError,
-  parseConfig,
+  LoopbackIssuerDeploymentError,
+  deploymentConfig,
 } from "../services/credential-broker/src/config";
 import { credentialValue } from "../services/credential-broker/src/credentials/source";
 import {
@@ -128,12 +129,16 @@ function deploymentBrokerConfig(raw: string) {
       ...(existsSync(local) && readConfig(local)),
     };
 
-    return parseConfig(
+    return deploymentConfig(
       raw,
       Boolean(brokerHosts(wranglerHostConfig.parse(config).vars ?? {}).domain),
     );
   } catch (error) {
-    if (error instanceof HostedIssuerConfigurationError) return setupError(error.message);
+    if (
+      error instanceof HostedIssuerConfigurationError ||
+      error instanceof LoopbackIssuerDeploymentError
+    )
+      return setupError(error.message);
 
     return setupError("Invalid broker policy or hostname configuration");
   }

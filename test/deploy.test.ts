@@ -282,6 +282,31 @@ test("setup and dry run agree on whether unpinned trusted issuers are enabled", 
     expect(spawn(setup, env).code).toBe(0);
   }));
 
+test("a deploy refuses a loopback HTTP issuer that only works under wrangler dev", () =>
+  fixture(async (root) => {
+    const { service, command } = provisionStub(root);
+    writeFileSync(
+      join(service, "wrangler.jsonc"),
+      JSON.stringify({ vars: { BROKER_TENANT_DOMAIN: "broker.example.org" } }),
+    );
+
+    const env = {
+      BROKER_CONFIG: JSON.stringify({
+        trustedIssuers: [
+          {
+            issuer: "http://localhost:5173",
+            jwksUri: "http://localhost:5173/.well-known/jwks.json",
+            audience: "https://broker.example.org",
+          },
+        ],
+      }),
+    };
+
+    const dryRun = spawn([...command, "--dry-run"], env);
+    expect(dryRun.code).not.toBe(0);
+    expect(dryRun.stderr).toContain("work only under wrangler dev");
+  }));
+
 test("setup prints the keys even when it cannot save the URL", () =>
   fixture(async (root) => {
     const { service, command } = provisionStub(root);
