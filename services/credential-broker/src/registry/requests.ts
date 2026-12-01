@@ -92,12 +92,11 @@ export function authorize(
       return { status: "busy" };
     }
 
-    const tenantCap = hosted?.quota?.requestsPerMinute;
-
-    if (tenantCap) {
+    if (hosted) {
       const tenantUsed = hosted.requestWindow === window ? hosted.requestCount : 0;
+      const tenantCap = hosted.quota?.requestsPerMinute;
 
-      if (tenantUsed >= tenantCap) return { status: "over_quota" };
+      if (tenantCap && tenantUsed >= tenantCap) return { status: "over_quota" };
 
       store.db
         .update(tenant)
