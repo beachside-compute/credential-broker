@@ -7,7 +7,6 @@ import {
   loadDeploymentFile,
   plaintextKeys,
   plaintextWarning,
-  randomKey,
   saveBrokerURL,
   setupError,
 } from "./deployment-file";
@@ -85,9 +84,7 @@ async function withDeployConfig<T>(
   try {
     brokerHosts(wranglerHostConfig.parse(config).vars ?? {});
   } catch {
-    return setupError(
-      "Invalid BROKER_TENANT_DOMAIN, BROKER_HOST_ALIASES, or BROKER_PLATFORM_HTTP_ENABLED",
-    );
+    return setupError("Invalid BROKER_TENANT_DOMAIN or BROKER_HOST_ALIASES");
   }
 
   const owned = repositoryOwnedKeys.filter((key) => key in overrides);
@@ -453,55 +450,6 @@ async function setup(
   return 0;
 }
 
-async function setupPlatformKey(
-  inherited: NodeJS.ProcessEnv,
-  settings: NodeJS.ProcessEnv,
-  printAnyway: boolean,
-): Promise<number> {
-  if (!printAnyway && !process.stdout.isTTY)
-    return setupError(
-      "Setup prints each new platform key once. Run it in a terminal or pass --print-keys",
-    );
-
-  const env = wranglerEnvironment(inherited, settings);
-  const existing = await workerSecretNames(env);
-
-  if (!existing.has("BROKER_ADMIN_KEY") || !existing.has("BROKER_ENCRYPTION_KEYS"))
-    return setupError("Run bun run deploy:setup before setting up the platform key");
-
-  const names = ["BROKER_PLATFORM_KEY", "BROKER_PLATFORM_OPERATOR_KEY"].filter(
-    (name) => !existing.has(name),
-  );
-
-  if (!names.length)
-    return setupError("The Worker already has both platform keys. Setup never replaces role keys");
-
-  return withDeployConfig(undefined, async (config) => {
-    for (const [index, name] of names.entries()) {
-      const key = randomKey();
-
-      const { code } = await runCommand(env, ["wrangler", "secret", "put", name, ...config], {
-        stdin: new Blob([key]),
-      });
-
-      if (code !== 0) {
-        const remaining = names.slice(index).join(", ");
-        console.error(
-          `Platform key setup stopped. Retry to check the Worker and create missing keys: ${remaining}`,
-        );
-
-        return code;
-      }
-
-      console.info(`Save this key in your password manager now. It cannot be read back.
-
-  ${name}=${key}`);
-    }
-
-    return 0;
-  });
-}
-
 async function deploy() {
   const args = process.argv.slice(2);
   const setupOnly = args[0] === "--setup-only";
@@ -539,14 +487,10 @@ async function deploy() {
   if (setupOnly) {
     const options = args.slice(1);
 
-    if (options.some((option) => !["--print-keys", "--platform-key-only"].includes(option)))
-      return setupError("bun run deploy:setup accepts --print-keys and --platform-key-only");
+    if (options.some((option) => option !== "--print-keys"))
+      return setupError("bun run deploy:setup accepts only --print-keys");
 
-    const printAnyway = options.includes("--print-keys");
-
-    return options.includes("--platform-key-only")
-      ? setupPlatformKey(inherited, settings, printAnyway)
-      : setup(envPath, inherited, file, settings, printAnyway);
+    return setup(envPath, inherited, file, settings, options.includes("--print-keys"));
   }
 
   const plaintext = plaintextKeys(file);

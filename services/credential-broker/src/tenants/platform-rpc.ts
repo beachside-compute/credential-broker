@@ -21,9 +21,12 @@ import {
 import { rotateTenantDataKey } from "./rotate-data-key";
 import type { KeyRotationRequest } from "./rotate-data-key";
 
+const actor = "control-binding";
+
+/** The hosted control plane's private interface to tenant lifecycle. There is no HTTP equivalent. */
 export class PlatformControl extends WorkerEntrypoint<Env> {
   provision(request: z.input<typeof idInput>) {
-    return provisionTenant(this.env, "control-binding", request);
+    return provisionTenant(this.env, actor, request);
   }
 
   list(request: z.input<typeof pageInput> = {}) {
@@ -34,40 +37,28 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
     return inspectTenant(this.env, request);
   }
 
-  // The control plane owns account lifecycle, so it may also lift an operator's suspension; the
-  // audit log records which binding acted.
   setStatus(request: z.input<typeof stateInput>) {
-    return setTenantStatus(this.env, "control-binding", request);
+    return setTenantStatus(this.env, actor, request);
   }
 
   setQuota(request: z.input<typeof quotaInput>) {
-    return setTenantQuota(this.env, "control-binding", request);
-  }
-}
-
-export class PlatformOperator extends WorkerEntrypoint<Env> {
-  setStatus(request: z.input<typeof stateInput>) {
-    return setTenantStatus(this.env, "operator-binding", request);
+    return setTenantQuota(this.env, actor, request);
   }
 
   rotateRoleKey(request: z.input<typeof roleInput>) {
-    return rotateTenantRoleKey(this.env, "operator-binding", request);
+    return rotateTenantRoleKey(this.env, actor, request);
   }
 
   rewrap(request: z.input<typeof idInput>) {
-    return rewrapTenantKeys(this.env, "operator-binding", request);
+    return rewrapTenantKeys(this.env, actor, request);
   }
 
   rotateDataKey(request: KeyRotationRequest) {
-    return rotateTenantDataKey(this.env, "operator-binding", request);
+    return rotateTenantDataKey(this.env, actor, request);
   }
 
   erase(request: z.input<typeof idInput>) {
-    return eraseTenant(this.env, "operator-binding", request);
-  }
-
-  setQuota(request: z.input<typeof quotaInput>) {
-    return setTenantQuota(this.env, "operator-binding", request);
+    return eraseTenant(this.env, actor, request);
   }
 
   auditLog(request: z.input<typeof auditInput> = {}) {
