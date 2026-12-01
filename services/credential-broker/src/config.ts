@@ -2,6 +2,7 @@ import { z } from "zod";
 import { brokerIntegration } from "./integrations/definitions";
 import type { IntegrationKind } from "./integrations/types";
 import { tenantId, tenantRole } from "./tenants/identity";
+import { tenantQuota } from "./tenants/quota";
 
 export const integrationId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
@@ -131,6 +132,8 @@ const trustedIssuer = z.strictObject({
 export type TrustedIssuer = z.infer<typeof trustedIssuer>;
 
 const configuration = tenantConfiguration.extend({
+  /** Applies to every hosted tenant; the platform operator can override it per tenant. */
+  tenantQuota: tenantQuota.optional(),
   workerSecretBindings: z.array(workerSecretBinding).max(100).default([]),
   trustedIssuers: z
     .array(trustedIssuer)

@@ -271,6 +271,8 @@ app.post("/v1/grants/:id/renew", async (context) => {
       return failure(404, "grant_not_found");
     }
 
+    if (result.status === "limit") return failure(429, "grant_limit");
+
     return privateJson(grantView(result.grant, false));
   });
 });
@@ -366,6 +368,8 @@ app.all("*", async (context) => {
 
   if (authorized.status === "forbidden") return failure(403, "integration_forbidden");
 
+  if (authorized.status === "over_quota") return failure(429, "tenant_request_limit");
+
   if (authorized.status !== "allowed") return failure(429, "grant_request_limit");
 
   const origin = parseTraceparent(authorized.traceparent);
@@ -383,13 +387,13 @@ app.all("*", async (context) => {
 
   let renewal: ReturnType<typeof setInterval> | undefined;
 
-  const complete = (status: number, failed?: boolean) => {
+  const complete = (status: number, failed?: boolean, refund = false) => {
     if (completed) return;
     completed = true;
     clearInterval(renewal);
     finishSpan(span, status, failed);
     // A lost release holds a slot until the lease expires. It never widens access.
-    context.executionCtx.waitUntil(store.release(authorized.leaseId).catch(() => {}));
+    context.executionCtx.waitUntil(store.release(authorized.leaseId, refund).catch(() => {}));
   };
 
   const { integration } = authorized;
@@ -408,7 +412,7 @@ app.all("*", async (context) => {
       ));
 
   if (!target || blockedEndpoint) {
-    complete(404);
+    complete(404, false, true);
 
     return failure(404, "unsupported_route");
   }
@@ -425,13 +429,13 @@ app.all("*", async (context) => {
       keyring: () => tenant.keyring(authorized.keyState),
     });
   } catch {
-    complete(503);
+    complete(503, false, true);
 
     return failure(503, "credential_unavailable");
   }
 
   if (!credential) {
-    complete(503);
+    complete(503, false, true);
 
     return failure(503, "credential_unavailable");
   }

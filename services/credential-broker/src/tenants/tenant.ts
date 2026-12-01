@@ -51,7 +51,7 @@ export function tenantStore(env: Env, id: string) {
   return env.REGISTRY.getByName(id === defaultTenant ? "grant-registry" : `tenant/${id}`);
 }
 
-function deploymentConfig(env: Env): BrokerConfig {
+export function deploymentConfig(env: Env): BrokerConfig {
   return parseConfig(env.BROKER_CONFIG ?? "{}", Boolean(brokerHosts(env).domain));
 }
 

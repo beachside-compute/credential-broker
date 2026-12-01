@@ -12,6 +12,9 @@ import type {
 } from "../integrations/types";
 import type { TripRequest } from "../canaries/types";
 import type { TenantRole } from "../tenants/identity";
+import type { TenantQuota } from "../tenants/quota";
+import { deploymentConfig } from "../tenants/tenant";
+import type { Env } from "../http";
 import type {
   TenantProvision,
   GrantRecord,
@@ -41,13 +44,17 @@ export type {
 
 export { leaseTtlMs } from "../registry/shared";
 
-export class GrantRegistry extends DurableObject {
+export class GrantRegistry extends DurableObject<Env> {
   private readonly store: RegistryStore;
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const db = drizzle(ctx.storage);
-    this.store = { db, ctx };
+    this.store = {
+      db,
+      ctx,
+      defaultQuota: () => deploymentConfig(env).tenantQuota ?? {},
+    };
     ctx.blockConcurrencyWhile(async () => {
       await migrate(db, migrations);
     });
@@ -111,6 +118,14 @@ export class GrantRegistry extends DurableObject {
 
   setStoredConfig(config: TenantConfig) {
     return tenantKeys.setStoredConfig(this.store, config);
+  }
+
+  quota() {
+    return tenantKeys.quota(this.store);
+  }
+
+  setQuota(quota: TenantQuota) {
+    return tenantKeys.setQuota(this.store, quota);
   }
 
   storedWorkflows() {
@@ -257,8 +272,8 @@ export class GrantRegistry extends DurableObject {
     return requestStore.renewLease(this.store, leaseId);
   }
 
-  release(leaseId: string) {
-    return requestStore.release(this.store, leaseId);
+  release(leaseId: string, refund = false) {
+    return requestStore.release(this.store, leaseId, refund);
   }
 
   override async alarm() {

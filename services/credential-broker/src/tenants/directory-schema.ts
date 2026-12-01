@@ -24,6 +24,7 @@ export const platformAudit = sqliteTable("platform_audit", {
       "rewrap",
       "erase",
       "rotate_data_key",
+      "set_quota",
     ],
   }).notNull(),
   startedAt: integer("started_at").notNull(),

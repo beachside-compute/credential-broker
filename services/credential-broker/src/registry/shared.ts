@@ -11,6 +11,7 @@ import { grants } from "../grants/schema";
 import { alertDestinations } from "../canaries/schema";
 import type { AlertDelivery, DestinationSummary, Trip } from "../canaries/types";
 import { dataKeys } from "../tenants/schema";
+import type { TenantQuota } from "../tenants/quota";
 
 export interface TenantProvision {
   id: string;
@@ -62,7 +63,8 @@ export interface GrantSummary {
 
 export type Renewal =
   | { status: "renewed"; grant: GrantSummary }
-  | { status: "not_found"; trip?: Trip };
+  | { status: "not_found"; trip?: Trip }
+  | { status: "limit" };
 
 export type CanaryMatch = { hash: string } | { id: string };
 
@@ -104,7 +106,7 @@ export type Authorization =
       keyState: TenantKeyState | null;
     }
   | { status: "invalid"; trip?: Trip }
-  | { status: "forbidden" | "busy" };
+  | { status: "forbidden" | "busy" | "over_quota" };
 
 export type EnvelopeColumn =
   | typeof integrations.credential
@@ -162,4 +164,6 @@ export function summary(
 export interface RegistryStore {
   db: ReturnType<typeof drizzle>;
   ctx: DurableObjectState;
+  /** The deployment's default quota for hosted tenants. */
+  defaultQuota(): TenantQuota;
 }

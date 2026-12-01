@@ -1,4 +1,4 @@
-import { and, count, eq, gt, inArray, lte, min } from "drizzle-orm";
+import { and, count, eq, gt, inArray, lte, min, sql } from "drizzle-orm";
 import { requestLimit, tenantConfigFor } from "../config";
 import type { RequestLimits } from "../config";
 import { brokerIntegration, kindsIn } from "../integrations/definitions";
@@ -9,7 +9,7 @@ import type { TripRequest } from "../canaries/types";
 import { tenant } from "../tenants/schema";
 import type { Authorization, RegistryStore } from "./shared";
 import { minuteMs, leaseTtlMs } from "./shared";
-import { readDataKeys } from "./tenant-keys";
+import { effectiveQuota, readDataKeys } from "./tenant-keys";
 import { scheduleCleanup } from "./grants";
 import { tripCanary } from "./canaries";
 
@@ -92,6 +92,18 @@ export function authorize(
       return { status: "busy" };
     }
 
+    if (hosted) {
+      const tenantUsed = hosted.requestWindow === window ? hosted.requestCount : 0;
+      const tenantCap = effectiveQuota(store, hosted.quota).requestsPerMinute;
+
+      if (tenantCap && tenantUsed >= tenantCap) return { status: "over_quota" };
+
+      store.db
+        .update(tenant)
+        .set({ requestWindow: window, requestCount: tenantUsed + 1 })
+        .run();
+    }
+
     const leaseId = crypto.randomUUID();
     store.db
       .update(grants)
@@ -128,8 +140,22 @@ export function renewLease(store: RegistryStore, leaseId: string): void {
     .run();
 }
 
-export function release(store: RegistryStore, leaseId: string): void {
-  store.db.delete(leases).where(eq(leases.id, leaseId)).run();
+/** `refund` returns the tenant quota charge of a request that never reached upstream. */
+export function release(store: RegistryStore, leaseId: string, refund = false): void {
+  store.ctx.storage.transactionSync(() => {
+    const lease = store.db.delete(leases).where(eq(leases.id, leaseId)).returning().get();
+
+    if (!refund || !lease) return;
+
+    // Local failures release before the first lease renewal, so this is still the charge time.
+    const window = Math.floor((lease.expiresAt - leaseTtlMs) / minuteMs);
+
+    store.db
+      .update(tenant)
+      .set({ requestCount: sql`${tenant.requestCount} - 1` })
+      .where(and(eq(tenant.requestWindow, window), gt(tenant.requestCount, 0)))
+      .run();
+  });
 }
 
 export async function cleanup(store: RegistryStore): Promise<void> {

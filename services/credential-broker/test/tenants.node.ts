@@ -7,6 +7,7 @@ import { convertV4MiniflareOptions, Miniflare, Response as RuntimeResponse } fro
 import { z } from "zod";
 import type { V4WorkerOptions } from "miniflare";
 import type { PlatformControl, PlatformOperator } from "../src/tenants/platform-rpc";
+import type { TenantQuota } from "../src/tenants/quota";
 import { brokerHosts, isBrokerHost, requestTenant } from "../src/tenants/hosts";
 import { resealDestination, tripRequest } from "../src/canaries/alerts";
 import type { GrantRegistry } from "../src/grants/registry";
@@ -104,6 +105,7 @@ function options(
   rpc = false,
   routing = enabled,
   githubApp = false,
+  tenantQuota?: TenantQuota,
 ) {
   const alerts: string[] = [];
 
@@ -130,6 +132,7 @@ function options(
       BROKER_CONFIG: JSON.stringify({
         githubActions: { audience: "default-audience", workflows: [policy] },
         ...(policyEntry && { trustedIssuers: [policyEntry] }),
+        ...(tenantQuota && { tenantQuota }),
       }),
       ...(enabled && {
         BROKER_PLATFORM_KEY: platform,
@@ -203,8 +206,19 @@ function fixture(
   rpc = false,
   routing = enabled,
   githubApp = false,
+  tenantQuota?: TenantQuota,
 ) {
-  const { worker, alerts } = options(enabled, "v1", registry, entry, rpc, routing, githubApp);
+  const { worker, alerts } = options(
+    enabled,
+    "v1",
+    registry,
+    entry,
+    rpc,
+    routing,
+    githubApp,
+    tenantQuota,
+  );
+
   const runtime = new Miniflare(worker);
 
   async function call<Payload>(
@@ -1036,6 +1050,111 @@ test("private platform bindings work with public platform HTTP off", async () =>
   }
 });
 
+/**
+ * The Workers runtime clock can't be controlled from this harness. Per-minute assertions run
+ * again when a minute boundary passed while they ran, since rollover legitimately resets counts.
+ */
+async function inOneMinute(check: () => Promise<void>) {
+  for (let attempt = 1; ; attempt++) {
+    const window = Math.floor(Date.now() / 60_000);
+
+    try {
+      return await check();
+    } catch (failure) {
+      if (attempt > 2 || Math.floor(Date.now() / 60_000) === window) throw failure;
+    }
+  }
+}
+
+test("the deployment's default quota caps every tenant until the operator overrides it", async () => {
+  const defaults = { activeGrants: 2, requestsPerMinute: 1 };
+
+  const { runtime, call, seed, issue } = fixture(
+    true,
+    true,
+    undefined,
+    true,
+    true,
+    false,
+    defaults,
+  );
+
+  try {
+    const { CONTROL, OPERATOR } = await runtime.getBindings<{
+      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "setQuota">;
+      OPERATOR: Pick<PlatformOperator, "setQuota">;
+    }>("platform-client");
+
+    const [left, right] = await Promise.all([
+      CONTROL.provision({ id: tenantA }),
+      CONTROL.provision({ id: tenantB }),
+    ]);
+
+    await Promise.all([
+      seed(a, left.adminKey, "model", "upstream-a"),
+      seed(b, right.adminKey, "model", "upstream-b"),
+    ]);
+
+    const inspected = await CONTROL.inspect({ id: tenantA });
+    assert.deepEqual(inspected.quota, defaults);
+    assert.deepEqual(inspected.quotaOverrides, {});
+
+    const [first, second] = await Promise.all([
+      issue(a, left.issuerKey).then(async (r) => grantToken.parse(await r.json())),
+      issue(a, left.issuerKey).then(async (r) => grantToken.parse(await r.json())),
+    ]);
+
+    await error(await issue(a, left.issuerKey), 429, "grant_limit");
+
+    await OPERATOR.setQuota({ id: tenantB, quota: { activeGrants: 3 } });
+    assert.deepEqual((await CONTROL.inspect({ id: tenantB })).quota, {
+      activeGrants: 3,
+      requestsPerMinute: 1,
+    });
+
+    const issuedB = await Promise.all([1, 2, 3].map(() => issue(b, right.issuerKey)));
+    assert.ok(issuedB.every((reply) => reply.status === 201));
+
+    await inOneMinute(async () => {
+      await OPERATOR.setQuota({ id: tenantA, quota: { requestsPerMinute: 1 } });
+      await error(
+        await call(a, "/gateway/model/v1/not-proxied", first.token, "POST"),
+        404,
+        "unsupported_route",
+      );
+      assert.equal((await call(a, gatewayPath, first.token, "POST")).status, 200);
+      await error(await call(a, gatewayPath, second.token, "POST"), 429, "tenant_request_limit");
+    });
+
+    await OPERATOR.setQuota({ id: tenantA, quota: { requestsPerMinute: 5 } });
+    assert.equal((await call(a, gatewayPath, second.token, "POST")).status, 200);
+
+    await assert.rejects(
+      async () => OPERATOR.setQuota({ id: tenantA, quota: { activeGrants: 0 } }),
+      /invalid_tenant_quota/,
+    );
+    await assert.rejects(
+      async () => OPERATOR.setQuota({ id: "unknowntenant", quota: {} }),
+      /tenant_not_found/,
+    );
+
+    await CONTROL.setQuota({ id: tenantB, quota: { activeGrants: 4 } });
+    assert.deepEqual((await CONTROL.inspect({ id: tenantB })).quotaOverrides, { activeGrants: 4 });
+
+    const renew = (id: string) =>
+      call(a, `/v1/grants/${id}/renew`, left.issuerKey, "POST", { ttlSeconds: 600 });
+
+    await OPERATOR.setQuota({ id: tenantA, quota: { activeGrants: 1 } });
+    await error(await renew(first.id), 429, "grant_limit");
+
+    await OPERATOR.setQuota({ id: tenantA, quota: {} });
+    assert.deepEqual((await CONTROL.inspect({ id: tenantA })).quota, defaults);
+    assert.equal((await renew(first.id)).status, 200);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test("opt-in platform HTTP separates the routine and operator bearer credentials", async () => {
   const { runtime, call, provision } = fixture();
 
@@ -1050,6 +1169,12 @@ test("opt-in platform HTTP separates the routine and operator bearer credentials
       await call(domain, platformPath, platformOperator),
       403,
       "platform_control_required",
+    );
+
+    await error(
+      await call(domain, `${platformPath}/${tenantA}/quota`, platformOperator, "PUT", {}),
+      404,
+      "unsupported_route",
     );
     assert.equal(
       (await call(domain, `${platformPath}/${tenantA}`, platformOperator, "DELETE")).status,
