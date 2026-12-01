@@ -14,37 +14,18 @@ export interface GitHubAppBindings {
   GITHUB_APP_TOKENS?: GitHubAppTokenService;
 }
 
-// Installation tokens last an hour. Reusing one until ten minutes before it expires keeps the
-// control plane, and GitHub's token endpoint, out of most requests.
-const reuseMs = 10 * 60_000;
-
-const maxCached = 256;
-
-const cache = new Map<string, { value: string; expiresAt: number }>();
-
+// Asks the control plane on every use, so an installation it unlinks or suspends stops working at
+// once. The control plane checks the link each time and reuses GitHub's hour-long tokens itself.
 export function githubAppSource(
   service: GitHubAppTokenService,
   tenant: string,
 ): CredentialSource<GitHubAppReference> {
   return {
     async resolve({ installationId }) {
-      const key = `${tenant}/${installationId}`;
-      const cached = cache.get(key);
-
-      if (cached && cached.expiresAt - Date.now() > reuseMs) return { value: cached.value };
-
       const minted = await service.installationToken({ tenant, installationId });
       const value = credentialValue.safeParse(minted.token);
-      const expiresAt = Date.parse(minted.expiresAt);
 
-      if (!value.success || !Number.isFinite(expiresAt)) return;
-
-      cache.delete(key);
-
-      if (cache.size >= maxCached) cache.delete(cache.keys().next().value!);
-      cache.set(key, { value: value.data, expiresAt });
-
-      return { value: value.data };
+      return value.success ? { value: value.data } : undefined;
     },
   };
 }
