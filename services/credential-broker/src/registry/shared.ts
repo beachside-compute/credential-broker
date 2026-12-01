@@ -11,6 +11,7 @@ import { grants } from "../grants/schema";
 import { alertDestinations } from "../canaries/schema";
 import type { AlertDelivery, DestinationSummary, Trip } from "../canaries/types";
 import { dataKeys } from "../tenants/schema";
+import type { TenantQuota } from "../tenants/quota";
 
 export interface TenantProvision {
   id: string;
@@ -163,4 +164,6 @@ export function summary(
 export interface RegistryStore {
   db: ReturnType<typeof drizzle>;
   ctx: DurableObjectState;
+  /** The deployment's default quota for hosted tenants. */
+  defaultQuota(): TenantQuota;
 }

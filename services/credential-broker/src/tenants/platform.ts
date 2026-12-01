@@ -106,10 +106,10 @@ platformRoutes.get("/tenants/:id", async (context) => {
 });
 
 platformRoutes.put("/tenants/:id/quota", async (context) => {
-  if (context.get("platformRole") !== "control") return denied("control");
+  if (context.get("platformRole") !== "operator") return denied("operator");
 
   return privateJson(
-    await setTenantQuota(context.env, "control-http", {
+    await setTenantQuota(context.env, "operator-http", {
       id: context.req.param("id"),
       quota: await readJson(context.req.raw, 1024),
     }),

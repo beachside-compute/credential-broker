@@ -121,10 +121,10 @@ export async function inspectTenant(env: Env, request: z.input<typeof idInput>) 
 
   const [counts, quota] = store ? await Promise.all([store.counts(), store.quota()]) : [];
 
-  return { ...tenantView(row), counts, quota };
+  return { ...tenantView(row), counts, quota: quota?.quota, quotaOverrides: quota?.overrides };
 }
 
-/** Replaces the tenant's quota. An empty quota leaves only the broker's built-in caps. */
+/** Replaces the tenant's overrides of the deployment's default quota. An empty quota removes them. */
 export async function setTenantQuota(
   env: Env,
   actor: PlatformActor,
@@ -136,7 +136,7 @@ export async function setTenantQuota(
   return auditOperation(env, actor, id, "set_quota", async () => {
     if (!(await (await operableTenant(env, id)).setQuota(quota))) return tenantNotFound();
 
-    return { id, quota };
+    return { id, quotaOverrides: quota };
   });
 }
 

@@ -3,7 +3,7 @@ import type { Principal } from "../auth";
 import { brokerIntegration } from "../integrations/definitions";
 import { integrations, issuerIntegrations } from "../integrations/schema";
 import { grants } from "../grants/schema";
-import { tenant } from "../tenants/schema";
+import { tenantQuota } from "./tenant-keys";
 import type { Trip, TripRequest } from "../canaries/types";
 import type {
   GrantRecord,
@@ -79,7 +79,7 @@ export async function create(
       .where(and(eq(grants.owner, record.owner), gt(grants.expiresAt, now)))
       .get()!;
 
-    const cap = store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota?.activeGrants;
+    const cap = tenantQuota(store)?.activeGrants;
 
     if (total >= (cap ?? maxActiveGrants) || owned >= maxActiveGrantsPerOwner)
       return { status: "limit" };
@@ -144,7 +144,7 @@ export async function renew(
   const live = and(eq(grants.id, id), grantScope(store, principal), gt(grants.expiresAt, now));
 
   // A tenant above a lowered cap keeps its grants until they expire, but cannot extend them.
-  const cap = store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota?.activeGrants;
+  const cap = tenantQuota(store)?.activeGrants;
 
   if (cap !== undefined) {
     const { active } = store.db

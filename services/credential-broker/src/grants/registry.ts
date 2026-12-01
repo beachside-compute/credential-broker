@@ -13,6 +13,8 @@ import type {
 import type { TripRequest } from "../canaries/types";
 import type { TenantRole } from "../tenants/identity";
 import type { TenantQuota } from "../tenants/quota";
+import { deploymentConfig } from "../tenants/tenant";
+import type { Env } from "../http";
 import type {
   TenantProvision,
   GrantRecord,
@@ -42,13 +44,17 @@ export type {
 
 export { leaseTtlMs } from "../registry/shared";
 
-export class GrantRegistry extends DurableObject {
+export class GrantRegistry extends DurableObject<Env> {
   private readonly store: RegistryStore;
 
-  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     const db = drizzle(ctx.storage);
-    this.store = { db, ctx };
+    this.store = {
+      db,
+      ctx,
+      defaultQuota: () => deploymentConfig(env).tenantQuota ?? {},
+    };
     ctx.blockConcurrencyWhile(async () => {
       await migrate(db, migrations);
     });

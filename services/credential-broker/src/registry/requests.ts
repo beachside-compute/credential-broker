@@ -9,7 +9,7 @@ import type { TripRequest } from "../canaries/types";
 import { tenant } from "../tenants/schema";
 import type { Authorization, RegistryStore } from "./shared";
 import { minuteMs, leaseTtlMs } from "./shared";
-import { readDataKeys } from "./tenant-keys";
+import { effectiveQuota, readDataKeys } from "./tenant-keys";
 import { scheduleCleanup } from "./grants";
 import { tripCanary } from "./canaries";
 
@@ -94,7 +94,7 @@ export function authorize(
 
     if (hosted) {
       const tenantUsed = hosted.requestWindow === window ? hosted.requestCount : 0;
-      const tenantCap = hosted.quota?.requestsPerMinute;
+      const tenantCap = effectiveQuota(store, hosted.quota).requestsPerMinute;
 
       if (tenantCap && tenantUsed >= tenantCap) return { status: "over_quota" };
 

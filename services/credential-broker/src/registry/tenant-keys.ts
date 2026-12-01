@@ -254,8 +254,22 @@ export function setStoredConfig(store: RegistryStore, config: TenantConfig): voi
   store.db.update(tenant).set({ config }).run();
 }
 
-export function quota(store: RegistryStore): TenantQuota {
-  return store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota ?? {};
+/** The quota in force for a hosted tenant: the deployment default with its overrides on top. */
+export function effectiveQuota(store: RegistryStore, overrides: TenantQuota | null): TenantQuota {
+  return { ...store.defaultQuota(), ...overrides };
+}
+
+/** Undefined for the built-in tenant, which has no quota. */
+export function tenantQuota(store: RegistryStore): TenantQuota | undefined {
+  const row = store.db.select({ quota: tenant.quota }).from(tenant).get();
+
+  return row && effectiveQuota(store, row.quota);
+}
+
+export function quota(store: RegistryStore) {
+  const overrides = store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota ?? {};
+
+  return { quota: effectiveQuota(store, overrides), overrides };
 }
 
 /** False when the tenant's registry has been erased. */

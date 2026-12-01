@@ -33,10 +33,6 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
   inspect(request: z.input<typeof idInput>) {
     return inspectTenant(this.env, request);
   }
-
-  setQuota(request: z.input<typeof quotaInput>) {
-    return setTenantQuota(this.env, "control-binding", request);
-  }
 }
 
 export class PlatformOperator extends WorkerEntrypoint<Env> {
@@ -58,6 +54,10 @@ export class PlatformOperator extends WorkerEntrypoint<Env> {
 
   erase(request: z.input<typeof idInput>) {
     return eraseTenant(this.env, "operator-binding", request);
+  }
+
+  setQuota(request: z.input<typeof quotaInput>) {
+    return setTenantQuota(this.env, "operator-binding", request);
   }
 
   auditLog(request: z.input<typeof auditInput> = {}) {
