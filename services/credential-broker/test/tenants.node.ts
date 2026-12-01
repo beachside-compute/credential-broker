@@ -1171,18 +1171,11 @@ test("opt-in platform HTTP separates the routine and operator bearer credentials
       "platform_control_required",
     );
 
-    const quotaPath = `${platformPath}/${tenantA}/quota`;
-    const quota = { activeGrants: 3 };
-    assert.equal((await call(domain, quotaPath, platform, "PUT", quota)).status, 200);
     await error(
-      await call(domain, quotaPath, platformOperator, "PUT", { activeGrants: 1001 }),
-      400,
-      "invalid_tenant_quota",
+      await call(domain, `${platformPath}/${tenantA}/quota`, platformOperator, "PUT", {}),
+      404,
+      "unsupported_route",
     );
-    assert.deepEqual(await (await call(domain, quotaPath, platformOperator, "PUT", quota)).json(), {
-      id: tenantA,
-      quotaOverrides: quota,
-    });
     assert.equal(
       (await call(domain, `${platformPath}/${tenantA}`, platformOperator, "DELETE")).status,
       204,
