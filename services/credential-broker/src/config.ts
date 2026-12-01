@@ -102,18 +102,22 @@ export function tenantConfigFor(id: string) {
   );
 }
 
-const httpsURL = z
-  .url({ protocol: /^https$/ })
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+const issuerURL = z
+  .url({ protocol: /^https?$/ })
   .max(2048)
   .refine((value) => {
     const url = URL.parse(value);
 
-    return Boolean(url && !url.username && !url.password && !url.hash);
+    if (!url || url.username || url.password || url.hash) return false;
+
+    return url.protocol === "https:" || loopback.has(url.hostname);
   });
 
 const trustedIssuer = z.strictObject({
-  issuer: httpsURL,
-  jwksUri: httpsURL,
+  issuer: issuerURL,
+  jwksUri: issuerURL,
   audience: z.string().min(1).max(256),
   roles: z
     .array(tenantRole)
@@ -138,6 +142,28 @@ const configuration = tenantConfiguration.extend({
 export type BrokerConfig = z.infer<typeof configuration>;
 
 let cachedConfig: { raw: string; hosted: boolean; config: BrokerConfig } | undefined;
+
+export class LoopbackIssuerDeploymentError extends Error {
+  constructor() {
+    super(
+      "Plain HTTP trusted issuers on localhost work only under wrangler dev; deploy HTTPS issuers",
+    );
+  }
+}
+
+/** Refuses settings that only make sense locally, such as a loopback issuer, before a deploy. */
+export function deploymentConfig(raw: string, hosted: boolean): BrokerConfig {
+  const config = parseConfig(raw, hosted);
+
+  if (
+    config.trustedIssuers?.some(
+      ({ issuer, jwksUri }) => !issuer.startsWith("https:") || !jwksUri.startsWith("https:"),
+    )
+  )
+    throw new LoopbackIssuerDeploymentError();
+
+  return config;
+}
 
 export class HostedIssuerConfigurationError extends Error {
   constructor() {
