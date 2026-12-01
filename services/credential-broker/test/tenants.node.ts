@@ -104,6 +104,7 @@ function options(
   policyEntry?: TrustedIssuer,
   rpc = false,
   routing = enabled,
+  githubApp = false,
   tenantQuota?: TenantQuota,
 ) {
   const alerts: string[] = [];
@@ -114,6 +115,9 @@ function options(
     script: worker.outputFiles[0].text,
     compatibilityDate: "2026-09-25",
     unsafeInspectDurableObjects: true,
+    ...(githubApp && {
+      serviceBindings: { GITHUB_APP_TOKENS: { name: "tokens", entrypoint: "Tokens" } },
+    }),
     durableObjects: {
       ...(registry && { REGISTRY: { className: "GrantRegistry", useSQLite: true } }),
       ...(enabled && { DIRECTORY: { className: "TenantDirectory", useSQLite: true } }),
@@ -168,10 +172,29 @@ function options(
     },
   };
 
+  // Stands in for the control plane's token service: installation 13 belongs to nobody.
+  const tokens: V4WorkerOptions = {
+    name: "tokens",
+    modules: true,
+    script: `import { WorkerEntrypoint } from "cloudflare:workers";
+      let minted = 0;
+      export class Tokens extends WorkerEntrypoint {
+        installationToken({ tenant, installationId }) {
+          if (installationId === 13) throw new Error("installation_not_found");
+          minted++;
+          return { token: \`ghs_\${tenant}_\${installationId}_\${minted}\`, expiresAt: new Date(Date.now() + 3600000).toISOString() };
+        }
+      }
+      export default { fetch: () => new Response(null, { status: 404 }) };`,
+    compatibilityDate: "2026-09-25",
+  };
+
+  const workers = [broker, ...(rpc ? [client] : []), ...(githubApp ? [tokens] : [])];
+
   return {
     alerts,
     worker: convertV4MiniflareOptions(
-      rpc ? { unsafeInspectDurableObjects: true, workers: [broker, client] } : broker,
+      workers.length > 1 ? { unsafeInspectDurableObjects: true, workers } : broker,
     ),
   };
 }
@@ -182,9 +205,20 @@ function fixture(
   entry?: TrustedIssuer,
   rpc = false,
   routing = enabled,
+  githubApp = false,
   tenantQuota?: TenantQuota,
 ) {
-  const { worker, alerts } = options(enabled, "v1", registry, entry, rpc, routing, tenantQuota);
+  const { worker, alerts } = options(
+    enabled,
+    "v1",
+    registry,
+    entry,
+    rpc,
+    routing,
+    githubApp,
+    tenantQuota,
+  );
+
   const runtime = new Miniflare(worker);
 
   async function call<Payload>(
@@ -610,6 +644,100 @@ test("platform lifecycle hides missing tenants, rotates roles, and confines aler
   }
 });
 
+test("GitHub App installations get their tokens from the control plane, hosted only", async () => {
+  const { runtime, call, provision, issue } = fixture(true, true, undefined, false, true, true);
+
+  try {
+    const keysA = await provision(tenantA);
+
+    const app = (id: string, installationId: number, key = keysA.adminKey, host = a) =>
+      call(host, integrationPath, key, "POST", {
+        id,
+        kind: "github",
+        credential: { source: "github-app", installationId },
+      });
+
+    assert.equal((await app("github-app", 4242)).status, 201);
+    await error(
+      await call(a, integrationPath, keysA.adminKey, "POST", {
+        id: "model-app",
+        kind: "openai",
+        credential: { source: "github-app", installationId: 4242 },
+      }),
+      400,
+      "invalid_integration",
+    );
+    await error(await app("github-app", 4242, admin, domain), 400, "invalid_integration");
+
+    const listed = await call(a, `${integrationPath}/github-app`, keysA.adminKey);
+    assert.equal(
+      z.object({ credentialSource: z.string() }).parse(await listed.json()).credentialSource,
+      "github-app",
+    );
+
+    assert.equal(
+      (await call(a, "/v1/admin/issuer-permissions/github-app", keysA.adminKey, "PUT")).status,
+      200,
+    );
+    const grant = grantToken.parse(await (await issue(a, keysA.issuerKey, "github-app")).json());
+    const basic = `Basic ${Buffer.from(`x-access-token:${grant.token}`).toString("base64")}`;
+
+    const upstream = async () => {
+      const reply = await call(a, "/org/repo.git/info/refs?service=git-upload-pack", basic);
+      assert.equal(reply.status, 200);
+      const { auth } = z.object({ auth: z.string() }).parse(await reply.json());
+
+      return Buffer.from(auth.replace(/^Basic /, ""), "base64").toString();
+    };
+
+    const first = await upstream();
+    assert.equal(first, `x-access-token:ghs_${tenantA}_4242_1`);
+    // The control plane is asked on every use, so unlinking takes effect at once.
+    assert.equal(await upstream(), `x-access-token:ghs_${tenantA}_4242_2`);
+
+    assert.equal((await app("github-missing", 13)).status, 201);
+    assert.equal(
+      (await call(a, "/v1/admin/issuer-permissions/github-missing", keysA.adminKey, "PUT")).status,
+      200,
+    );
+
+    const missing = grantToken.parse(
+      await (await issue(a, keysA.issuerKey, "github-missing")).json(),
+    );
+
+    await error(
+      await call(
+        a,
+        "/org/repo.git/info/refs?service=git-upload-pack",
+        `Basic ${Buffer.from(`x-access-token:${missing.token}`).toString("base64")}`,
+      ),
+      503,
+      "credential_unavailable",
+    );
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("without the token service, GitHub App installations are refused", async () => {
+  const { runtime, call, provision } = fixture();
+
+  try {
+    const keysA = await provision(tenantA);
+    await error(
+      await call(a, integrationPath, keysA.adminKey, "POST", {
+        id: "github-app",
+        kind: "github",
+        credential: { source: "github-app", installationId: 4242 },
+      }),
+      400,
+      "invalid_integration",
+    );
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test("unconfigured tenancy rejects hosted requests without the directory binding", async () => {
   const { runtime, call, operate } = fixture(false);
 
@@ -865,7 +993,7 @@ test("private platform bindings work with public platform HTTP off", async () =>
 
   try {
     const { CONTROL, OPERATOR } = await runtime.getBindings<{
-      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "list">;
+      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "list" | "setStatus">;
       OPERATOR: Pick<PlatformOperator, "erase" | "rotateRoleKey" | "setStatus" | "auditLog">;
     }>("platform-client");
 
@@ -884,6 +1012,15 @@ test("private platform bindings work with public platform HTTP off", async () =>
     // SAFETY: Deliberately test a forbidden RPC method against the routine binding.
     const wrongBinding = CONTROL as typeof CONTROL & Pick<typeof OPERATOR, "erase">;
     await assert.rejects(async () => wrongBinding.erase({ id: tenantA }));
+    await CONTROL.setStatus({ id: tenantA, status: "suspended" });
+    assert.equal((await CONTROL.inspect({ id: tenantA })).status, "suspended");
+    assert.equal((await call(a, "/v1/status", created.adminKey)).status, 401);
+    await CONTROL.setStatus({ id: tenantA, status: "active" });
+    assert.equal((await call(a, "/v1/status", created.adminKey)).status, 200);
+    await assert.rejects(
+      async () => CONTROL.setStatus({ id: "missingtenant0", status: "active" }),
+      /tenant_not_found/,
+    );
     await OPERATOR.setStatus({ id: tenantA, status: "suspended" });
     assert.equal((await CONTROL.inspect({ id: tenantA })).status, "suspended");
     await OPERATOR.rotateRoleKey({ id: tenantA, role: "admin" });
@@ -902,6 +1039,9 @@ test("private platform bindings work with public platform HTTP off", async () =>
         { actor: "operator-binding", operation: "erase", outcome: "ok" },
         { actor: "operator-binding", operation: "rotate_admin", outcome: "ok" },
         { actor: "operator-binding", operation: "suspend", outcome: "ok" },
+        { actor: "control-binding", operation: "reactivate", outcome: "failed" },
+        { actor: "control-binding", operation: "reactivate", outcome: "ok" },
+        { actor: "control-binding", operation: "suspend", outcome: "ok" },
         { actor: "control-binding", operation: "provision", outcome: "ok" },
       ],
     );
@@ -919,7 +1059,16 @@ async function freshMinute() {
 
 test("the deployment's default quota caps every tenant until the operator overrides it", async () => {
   const defaults = { activeGrants: 2, requestsPerMinute: 1 };
-  const { runtime, call, seed, issue } = fixture(true, true, undefined, true, true, defaults);
+
+  const { runtime, call, seed, issue } = fixture(
+    true,
+    true,
+    undefined,
+    true,
+    true,
+    false,
+    defaults,
+  );
 
   try {
     const { CONTROL, OPERATOR } = await runtime.getBindings<{

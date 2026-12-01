@@ -4,6 +4,7 @@ import { z } from "zod";
 import { grantIdPattern, newGrantToken, tokenHash } from "./grants/tokens";
 import { apiVersion, grantLabel, integrationId, maxGrantTtlSeconds } from "./config";
 import { resolveCredential } from "./credentials/resolve";
+import { githubAppSource } from "./credentials/sources/github-app";
 import type { UpstreamCredential } from "./credentials/resolve";
 import { failure, upstream, withCompletion } from "./proxy/forward";
 import { GrantRegistry, leaseTtlMs } from "./grants/registry";
@@ -419,8 +420,12 @@ app.all("*", async (context) => {
   let credential: UpstreamCredential | undefined;
 
   try {
+    const tokens = context.env.GITHUB_APP_TOKENS;
+
     credential = await resolveCredential(integration, {
       workerSecrets: tenant.id === defaultTenant ? context.env : undefined,
+      githubApp:
+        tenant.id !== defaultTenant && tokens ? githubAppSource(tokens, tenant.id) : undefined,
       keyring: () => tenant.keyring(authorized.keyState),
     });
   } catch {

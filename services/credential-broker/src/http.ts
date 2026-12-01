@@ -1,11 +1,17 @@
 import type { EncryptionBindings } from "./credentials/sources/encrypted-store";
+import type { GitHubAppBindings } from "./credentials/sources/github-app";
 import type { WorkerSecretBindings } from "./credentials/sources/worker-secret";
 import type { TraceExportBindings } from "./observability/otlp";
 
 import type { Tenant, TenantBindings } from "./tenants/tenant";
 
 export interface Env
-  extends TraceExportBindings, WorkerSecretBindings, TenantBindings, EncryptionBindings {
+  extends
+    TraceExportBindings,
+    WorkerSecretBindings,
+    TenantBindings,
+    EncryptionBindings,
+    GitHubAppBindings {
   /** Present only when the deployment sets BROKER_EMAIL_FROM. */
   EMAIL?: SendEmail;
   BROKER_EMAIL_FROM?: string;

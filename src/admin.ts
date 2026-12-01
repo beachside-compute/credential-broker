@@ -45,7 +45,9 @@ export type BrokerIntegrationKind = IntegrationKindName;
 
 export type BrokerIntegrationCredential =
   | { source: "encrypted-store"; value: string }
-  | { source: "worker-secret"; binding: string };
+  | { source: "worker-secret"; binding: string }
+  /** GitHub only, on a hosted tenant whose control plane mints the installation's tokens. */
+  | { source: "github-app"; installationId: number };
 
 export interface BrokerEndpointCredential {
   source: "encrypted-store";
@@ -114,6 +116,13 @@ function credentialInput(credential: BrokerIntegrationCredential): BrokerIntegra
   )
     return { source: credential.source, binding: credential.binding };
 
+  if (
+    credential?.source === "github-app" &&
+    Number.isSafeInteger(credential.installationId) &&
+    credential.installationId > 0
+  )
+    return { source: credential.source, installationId: credential.installationId };
+
   throw new CredentialBrokerError("INVALID_ARGUMENT", "Invalid broker integration credential");
 }
 
@@ -173,7 +182,9 @@ function integrationMetadata(reply: unknown, expectedId?: string): BrokerIntegra
     typeof kind !== "string" ||
     !isIntegrationKind(kind) ||
     typeof enabled !== "boolean" ||
-    (credentialSource !== "encrypted-store" && credentialSource !== "worker-secret") ||
+    (credentialSource !== "encrypted-store" &&
+      credentialSource !== "worker-secret" &&
+      credentialSource !== "github-app") ||
     typeof credentialVersion !== "number" ||
     !Number.isSafeInteger(credentialVersion) ||
     credentialVersion < 1 ||
