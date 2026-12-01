@@ -103,6 +103,7 @@ function options(
   policyEntry?: TrustedIssuer,
   rpc = false,
   routing = enabled,
+  githubApp = false,
 ) {
   const alerts: string[] = [];
 
@@ -112,6 +113,9 @@ function options(
     script: worker.outputFiles[0].text,
     compatibilityDate: "2026-09-25",
     unsafeInspectDurableObjects: true,
+    ...(githubApp && {
+      serviceBindings: { GITHUB_APP_TOKENS: { name: "tokens", entrypoint: "Tokens" } },
+    }),
     durableObjects: {
       ...(registry && { REGISTRY: { className: "GrantRegistry", useSQLite: true } }),
       ...(enabled && { DIRECTORY: { className: "TenantDirectory", useSQLite: true } }),
@@ -165,10 +169,29 @@ function options(
     },
   };
 
+  // Stands in for the control plane's token service: installation 13 belongs to nobody.
+  const tokens: V4WorkerOptions = {
+    name: "tokens",
+    modules: true,
+    script: `import { WorkerEntrypoint } from "cloudflare:workers";
+      let minted = 0;
+      export class Tokens extends WorkerEntrypoint {
+        installationToken({ tenant, installationId }) {
+          if (installationId === 13) throw new Error("installation_not_found");
+          minted++;
+          return { token: \`ghs_\${tenant}_\${installationId}_\${minted}\`, expiresAt: new Date(Date.now() + 3600000).toISOString() };
+        }
+      }
+      export default { fetch: () => new Response(null, { status: 404 }) };`,
+    compatibilityDate: "2026-09-25",
+  };
+
+  const workers = [broker, ...(rpc ? [client] : []), ...(githubApp ? [tokens] : [])];
+
   return {
     alerts,
     worker: convertV4MiniflareOptions(
-      rpc ? { unsafeInspectDurableObjects: true, workers: [broker, client] } : broker,
+      workers.length > 1 ? { unsafeInspectDurableObjects: true, workers } : broker,
     ),
   };
 }
@@ -179,8 +202,9 @@ function fixture(
   entry?: TrustedIssuer,
   rpc = false,
   routing = enabled,
+  githubApp = false,
 ) {
-  const { worker, alerts } = options(enabled, "v1", registry, entry, rpc, routing);
+  const { worker, alerts } = options(enabled, "v1", registry, entry, rpc, routing, githubApp);
   const runtime = new Miniflare(worker);
 
   async function call<Payload>(
@@ -601,6 +625,100 @@ test("platform lifecycle hides missing tenants, rotates roles, and confines aler
     assert.deepEqual(await store.exec("SELECT id FROM tenant"), []);
     assert.deepEqual(await store.exec("SELECT id FROM integrations"), []);
     await error(await operate("", "POST", { id: tenantA }), 409, "tenant_exists");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("GitHub App installations get their tokens from the control plane, hosted only", async () => {
+  const { runtime, call, provision, issue } = fixture(true, true, undefined, false, true, true);
+
+  try {
+    const keysA = await provision(tenantA);
+
+    const app = (id: string, installationId: number, key = keysA.adminKey, host = a) =>
+      call(host, integrationPath, key, "POST", {
+        id,
+        kind: "github",
+        credential: { source: "github-app", installationId },
+      });
+
+    assert.equal((await app("github-app", 4242)).status, 201);
+    await error(
+      await call(a, integrationPath, keysA.adminKey, "POST", {
+        id: "model-app",
+        kind: "openai",
+        credential: { source: "github-app", installationId: 4242 },
+      }),
+      400,
+      "invalid_integration",
+    );
+    await error(await app("github-app", 4242, admin, domain), 400, "invalid_integration");
+
+    const listed = await call(a, `${integrationPath}/github-app`, keysA.adminKey);
+    assert.equal(
+      z.object({ credentialSource: z.string() }).parse(await listed.json()).credentialSource,
+      "github-app",
+    );
+
+    assert.equal(
+      (await call(a, "/v1/admin/issuer-permissions/github-app", keysA.adminKey, "PUT")).status,
+      200,
+    );
+    const grant = grantToken.parse(await (await issue(a, keysA.issuerKey, "github-app")).json());
+    const basic = `Basic ${Buffer.from(`x-access-token:${grant.token}`).toString("base64")}`;
+
+    const upstream = async () => {
+      const reply = await call(a, "/org/repo.git/info/refs?service=git-upload-pack", basic);
+      assert.equal(reply.status, 200);
+      const { auth } = z.object({ auth: z.string() }).parse(await reply.json());
+
+      return Buffer.from(auth.replace(/^Basic /, ""), "base64").toString();
+    };
+
+    const first = await upstream();
+    assert.equal(first, `x-access-token:ghs_${tenantA}_4242_1`);
+    // The token is reused while it has time left.
+    assert.equal(await upstream(), first);
+
+    assert.equal((await app("github-missing", 13)).status, 201);
+    assert.equal(
+      (await call(a, "/v1/admin/issuer-permissions/github-missing", keysA.adminKey, "PUT")).status,
+      200,
+    );
+
+    const missing = grantToken.parse(
+      await (await issue(a, keysA.issuerKey, "github-missing")).json(),
+    );
+
+    await error(
+      await call(
+        a,
+        "/org/repo.git/info/refs?service=git-upload-pack",
+        `Basic ${Buffer.from(`x-access-token:${missing.token}`).toString("base64")}`,
+      ),
+      503,
+      "credential_unavailable",
+    );
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+test("without the token service, GitHub App installations are refused", async () => {
+  const { runtime, call, provision } = fixture();
+
+  try {
+    const keysA = await provision(tenantA);
+    await error(
+      await call(a, integrationPath, keysA.adminKey, "POST", {
+        id: "github-app",
+        kind: "github",
+        credential: { source: "github-app", installationId: 4242 },
+      }),
+      400,
+      "invalid_integration",
+    );
   } finally {
     await runtime.dispose();
   }

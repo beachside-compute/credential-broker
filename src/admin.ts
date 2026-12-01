@@ -45,7 +45,9 @@ export type BrokerIntegrationKind = IntegrationKindName;
 
 export type BrokerIntegrationCredential =
   | { source: "encrypted-store"; value: string }
-  | { source: "worker-secret"; binding: string };
+  | { source: "worker-secret"; binding: string }
+  /** GitHub only, on a hosted tenant whose control plane mints the installation's tokens. */
+  | { source: "github-app"; installationId: number };
 
 export interface BrokerEndpointCredential {
   source: "encrypted-store";
