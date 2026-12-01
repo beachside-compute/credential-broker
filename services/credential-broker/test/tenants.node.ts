@@ -831,6 +831,24 @@ test("a pinned issuer works on the default hostname without a directory", async 
   }
 });
 
+test("trusted issuers use HTTPS, or plain HTTP only on a loopback host", () => {
+  const accepts = (issuer: string) => {
+    try {
+      const entry = { ...policyEntry, issuer, jwksUri: `${issuer}/.well-known/jwks.json` };
+
+      return Boolean(parseConfig(JSON.stringify({ trustedIssuers: [entry] }), true));
+    } catch {
+      return false;
+    }
+  };
+
+  assert.ok(accepts("http://localhost:5173"));
+  assert.ok(accepts("http://127.0.0.1:5173"));
+  assert.ok(accepts("http://[::1]:5173"));
+  assert.ok(!accepts("http://cloud.example.net"));
+  assert.ok(!accepts("http://localhost.example.net"));
+});
+
 test("private platform bindings work with public platform HTTP off", async () => {
   const { runtime, call } = fixture(true, true, undefined, true);
 

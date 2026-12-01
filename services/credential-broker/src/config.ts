@@ -102,18 +102,26 @@ export function tenantConfigFor(id: string) {
   );
 }
 
-const httpsURL = z
-  .url({ protocol: /^https$/ })
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+const issuerURL = z
+  .url({ protocol: /^https?$/ })
   .max(2048)
   .refine((value) => {
     const url = URL.parse(value);
 
-    return Boolean(url && !url.username && !url.password && !url.hash);
+    return Boolean(
+      url &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      (url.protocol === "https:" || loopback.has(url.hostname)),
+    );
   });
 
 const trustedIssuer = z.strictObject({
-  issuer: httpsURL,
-  jwksUri: httpsURL,
+  issuer: issuerURL,
+  jwksUri: issuerURL,
   audience: z.string().min(1).max(256),
   roles: z
     .array(tenantRole)

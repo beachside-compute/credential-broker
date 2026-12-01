@@ -161,7 +161,7 @@ To replace a tenant's data key, call `PlatformOperator.rotateDataKey({ id })`, o
 
 ## Trusted token issuers
 
-An operator can configure up to four issuers in deployment `BROKER_CONFIG.trustedIssuers`. Each entry sets the exact issuer, HTTPS JWKS URI and audience, and the roles it may sign. Set the audience to the broker origin for a pinned issuer or to `https://<BROKER_TENANT_DOMAIN>` for hosted issuers. Roles default to `["issuer"]`.
+An operator can configure up to four issuers in deployment `BROKER_CONFIG.trustedIssuers`. Each entry sets the exact issuer, HTTPS JWKS URI and audience, and the roles it may sign. For local development, the issuer and JWKS URI may use plain HTTP on `localhost`, `127.0.0.1` or `[::1]`. Set the audience to the broker origin for a pinned issuer or to `https://<BROKER_TENANT_DOMAIN>` for hosted issuers. Roles default to `["issuer"]`.
 
 ```json
 {
