@@ -39,6 +39,10 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
   setStatus(request: z.input<typeof stateInput>) {
     return setTenantStatus(this.env, "control-binding", request);
   }
+
+  setQuota(request: z.input<typeof quotaInput>) {
+    return setTenantQuota(this.env, "control-binding", request);
+  }
 }
 
 export class PlatformOperator extends WorkerEntrypoint<Env> {

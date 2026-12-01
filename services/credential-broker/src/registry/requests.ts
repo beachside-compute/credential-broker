@@ -1,4 +1,4 @@
-import { and, count, eq, gt, inArray, lte, min } from "drizzle-orm";
+import { and, count, eq, gt, inArray, lte, min, sql } from "drizzle-orm";
 import { requestLimit, tenantConfigFor } from "../config";
 import type { RequestLimits } from "../config";
 import { brokerIntegration, kindsIn } from "../integrations/definitions";
@@ -140,8 +140,22 @@ export function renewLease(store: RegistryStore, leaseId: string): void {
     .run();
 }
 
-export function release(store: RegistryStore, leaseId: string): void {
-  store.db.delete(leases).where(eq(leases.id, leaseId)).run();
+/** `refund` returns the tenant quota charge of a request that never reached upstream. */
+export function release(store: RegistryStore, leaseId: string, refund = false): void {
+  store.ctx.storage.transactionSync(() => {
+    const lease = store.db.delete(leases).where(eq(leases.id, leaseId)).returning().get();
+
+    if (!refund || !lease) return;
+
+    // Local failures release before the first lease renewal, so this is still the charge time.
+    const window = Math.floor((lease.expiresAt - leaseTtlMs) / minuteMs);
+
+    store.db
+      .update(tenant)
+      .set({ requestCount: sql`${tenant.requestCount} - 1` })
+      .where(and(eq(tenant.requestWindow, window), gt(tenant.requestCount, 0)))
+      .run();
+  });
 }
 
 export async function cleanup(store: RegistryStore): Promise<void> {

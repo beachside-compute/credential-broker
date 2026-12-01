@@ -272,8 +272,8 @@ export class GrantRegistry extends DurableObject<Env> {
     return requestStore.renewLease(this.store, leaseId);
   }
 
-  release(leaseId: string) {
-    return requestStore.release(this.store, leaseId);
+  release(leaseId: string, refund = false) {
+    return requestStore.release(this.store, leaseId, refund);
   }
 
   override async alarm() {
