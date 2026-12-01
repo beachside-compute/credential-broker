@@ -110,13 +110,9 @@ const issuerURL = z
   .refine((value) => {
     const url = URL.parse(value);
 
-    return Boolean(
-      url &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      (url.protocol === "https:" || loopback.has(url.hostname)),
-    );
+    if (!url || url.username || url.password || url.hash) return false;
+
+    return url.protocol === "https:" || loopback.has(url.hostname);
   });
 
 const trustedIssuer = z.strictObject({

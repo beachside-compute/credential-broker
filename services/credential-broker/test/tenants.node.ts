@@ -832,21 +832,28 @@ test("a pinned issuer works on the default hostname without a directory", async 
 });
 
 test("trusted issuers use HTTPS, or plain HTTP only on a loopback host", () => {
-  const accepts = (issuer: string) => {
-    try {
-      const entry = { ...policyEntry, issuer, jwksUri: `${issuer}/.well-known/jwks.json` };
+  const parse = (issuer: string) => {
+    const entry = { ...policyEntry, issuer, jwksUri: `${issuer}/.well-known/jwks.json` };
 
-      return Boolean(parseConfig(JSON.stringify({ trustedIssuers: [entry] }), true));
-    } catch {
-      return false;
-    }
+    return parseConfig(JSON.stringify({ trustedIssuers: [entry] }), true).trustedIssuers?.[0];
   };
 
-  assert.ok(accepts("http://localhost:5173"));
-  assert.ok(accepts("http://127.0.0.1:5173"));
-  assert.ok(accepts("http://[::1]:5173"));
-  assert.ok(!accepts("http://cloud.example.net"));
-  assert.ok(!accepts("http://localhost.example.net"));
+  for (const issuer of ["http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173"]) {
+    assert.deepEqual(
+      { issuer: parse(issuer)?.issuer, jwksUri: parse(issuer)?.jwksUri },
+      { issuer, jwksUri: `${issuer}/.well-known/jwks.json` },
+    );
+  }
+
+  for (const issuer of [
+    "http://cloud.example.net",
+    "http://localhost.example.net",
+    "http://0.0.0.0:5173",
+    "http://u:p@localhost:5173",
+    "http://localhost@evil.example.org",
+    "http://127.0.0.1:5173@internal.example.org",
+  ])
+    assert.throws(() => parse(issuer), issuer);
 });
 
 test("private platform bindings work with public platform HTTP off", async () => {
