@@ -90,6 +90,35 @@ test("admin operations use their own credential and expose only integration meta
   expect(paths).toEqual([...output.keys()]);
 });
 
+test("GitHub App installations are sent and read back as their own credential source", async () => {
+  const app = { ...meta, credentialSource: "github-app" as const };
+
+  const admin = createCredentialBrokerAdmin({
+    url,
+    apiKey,
+    async fetch(request) {
+      expect(await request.json()).toEqual({
+        id: meta.id,
+        kind: "github",
+        credential: { source: "github-app", installationId: 4242 },
+      });
+
+      return Response.json(app, { status: 201 });
+    },
+  });
+
+  const create = (installationId: number) =>
+    admin.integrations.create({
+      id: meta.id,
+      kind: "github",
+      credential: { source: "github-app", installationId },
+    });
+
+  expect(await create(4242)).toEqual(app);
+  await expect(create(0)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  await expect(create(1.5)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+});
+
 test("grant eligibility starts empty, is replaced exactly, and filters extraneous response fields", async () => {
   let integrations: string[] = [];
 

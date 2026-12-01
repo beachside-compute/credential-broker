@@ -244,7 +244,7 @@ For a declared Worker secret, use `integration create <id> --provider <kind> --w
 
 All admin routes can return `401 administrator_authentication_required` or `503 broker_unavailable`. For a Worker-secret reference, an undeclared binding and a declared binding with an absent or invalid secret both return `503 credential_unavailable`. Check the declared binding names and the provisioned Worker secrets on the operator host. API responses omit secret values and Worker binding names. HTTP integration metadata includes the configured URL, header names, literal values, and secret prefixes.
 
-A credential object is `{ "source": "encrypted-store", "value": "..." }` or `{ "source": "worker-secret", "binding": "CREDENTIAL_NAME" }`. The `http` kind uses the endpoint and credential objects below. Supply the admin key as a bearer token. The admin key cannot issue grants or access gateways.
+A credential object is `{ "source": "encrypted-store", "value": "..." }` or `{ "source": "worker-secret", "binding": "CREDENTIAL_NAME" }`. On a hosted tenant, a `github` integration can instead use `{ "source": "github-app", "installationId": 123 }`: the broker asks the control plane, through its `GITHUB_APP_TOKENS` service binding, for a one-hour token for that installation, and the control plane only answers for installations the tenant's own org linked. The `http` kind uses the endpoint and credential objects below. Supply the admin key as a bearer token. The admin key cannot issue grants or access gateways.
 
 ### Configurable HTTPS endpoints
 

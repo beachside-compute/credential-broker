@@ -8,14 +8,23 @@ const workerSecretReference = z.strictObject({
   binding: workerSecretBinding,
 });
 
+// An installation of the hosted control plane's GitHub App; the control plane mints its tokens.
+const githubAppReference = z.strictObject({
+  source: z.literal("github-app"),
+  installationId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+});
+
 export const credentialInput = z.discriminatedUnion("source", [
   workerSecretReference,
   z.strictObject({ source: z.literal("encrypted-store"), value: credentialValue }),
+  githubAppReference,
 ]);
 
 export type CredentialInput = z.infer<typeof credentialInput>;
 
 export type WorkerSecretReference = z.infer<typeof workerSecretReference>;
+
+export type GitHubAppReference = z.infer<typeof githubAppReference>;
 
 export interface EncryptedCredential {
   source: "encrypted-store";
@@ -24,7 +33,7 @@ export interface EncryptedCredential {
   ciphertext: string;
 }
 
-export type CredentialReference = WorkerSecretReference | EncryptedCredential;
+export type CredentialReference = WorkerSecretReference | EncryptedCredential | GitHubAppReference;
 
 export interface ResolvedCredential {
   value: string;

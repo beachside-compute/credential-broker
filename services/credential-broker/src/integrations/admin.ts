@@ -150,6 +150,12 @@ adminRoutes.post("/integrations", traceAdmin("admin.integration.create"), async 
   if (tenant.id !== defaultTenant && input.data.credential.source === "worker-secret")
     return failure(400, "invalid_integration");
 
+  if (
+    input.data.credential.source === "github-app" &&
+    !githubAppAllowed(context.env, tenant, input.data.kind)
+  )
+    return failure(400, "invalid_integration");
+
   const { id, kind } = input.data;
   const now = Date.now();
   const identity = crypto.randomUUID();
@@ -251,6 +257,13 @@ adminRoutes.put(
     const revision = await store.credentialRevision(id.data);
 
     if (!revision) return failure(404, "integration_not_found");
+
+    if (
+      "source" in input.data &&
+      input.data.source === "github-app" &&
+      !githubAppAllowed(context.env, tenant, revision.kind)
+    )
+      return failure(400, "invalid_credential");
 
     const next = { ...revision, credentialVersion: revision.credentialVersion + 1 };
     const keyring = context.get("keyring");
@@ -378,6 +391,11 @@ function traceAdmin(operation: AdminOperation): MiddlewareHandler<AdminWorker> {
   };
 }
 
+// GitHub App installations are for hosted tenants of a broker bound to the control plane.
+function githubAppAllowed(env: Worker["Bindings"], tenant: Tenant, kind: string) {
+  return kind === "github" && tenant.id !== defaultTenant && Boolean(env.GITHUB_APP_TOKENS);
+}
+
 async function prepareCredential(
   input: CredentialInput,
   revision: IntegrationRevision,
@@ -388,6 +406,8 @@ async function prepareCredential(
   if (input.source === "encrypted-store") {
     return sealCredential(input.value, revision, keyring);
   }
+
+  if (input.source === "github-app") return input;
 
   const config = await tenant.config();
 
