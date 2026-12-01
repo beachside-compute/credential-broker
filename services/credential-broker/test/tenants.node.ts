@@ -886,7 +886,7 @@ test("private platform bindings work with public platform HTTP off", async () =>
     await CONTROL.setStatus({ id: tenantA, status: "active" });
     assert.equal((await call(a, "/v1/status", created.adminKey)).status, 200);
     await assert.rejects(
-      async () => CONTROL.setStatus({ id: "missing", status: "active" }),
+      async () => CONTROL.setStatus({ id: "missingtenant0", status: "active" }),
       /tenant_not_found/,
     );
     await OPERATOR.setStatus({ id: tenantA, status: "suspended" });
@@ -907,6 +907,7 @@ test("private platform bindings work with public platform HTTP off", async () =>
         { actor: "operator-binding", operation: "erase", outcome: "ok" },
         { actor: "operator-binding", operation: "rotate_admin", outcome: "ok" },
         { actor: "operator-binding", operation: "suspend", outcome: "ok" },
+        { actor: "control-binding", operation: "reactivate", outcome: "failed" },
         { actor: "control-binding", operation: "reactivate", outcome: "ok" },
         { actor: "control-binding", operation: "suspend", outcome: "ok" },
         { actor: "control-binding", operation: "provision", outcome: "ok" },

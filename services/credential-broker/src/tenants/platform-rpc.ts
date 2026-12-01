@@ -32,7 +32,8 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
     return inspectTenant(this.env, request);
   }
 
-  // Suspend and reactivate only: reversible, unlike erase and key rotation, which stay operator-only.
+  // The control plane owns account lifecycle, so it may also lift an operator's suspension; the
+  // audit log records which binding acted.
   setStatus(request: z.input<typeof stateInput>) {
     return setTenantStatus(this.env, "control-binding", request);
   }
