@@ -861,7 +861,7 @@ test("private platform bindings work with public platform HTTP off", async () =>
 
   try {
     const { CONTROL, OPERATOR } = await runtime.getBindings<{
-      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "list">;
+      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "list" | "setStatus">;
       OPERATOR: Pick<PlatformOperator, "erase" | "rotateRoleKey" | "setStatus" | "auditLog">;
     }>("platform-client");
 
@@ -880,6 +880,15 @@ test("private platform bindings work with public platform HTTP off", async () =>
     // SAFETY: Deliberately test a forbidden RPC method against the routine binding.
     const wrongBinding = CONTROL as typeof CONTROL & Pick<typeof OPERATOR, "erase">;
     await assert.rejects(async () => wrongBinding.erase({ id: tenantA }));
+    await CONTROL.setStatus({ id: tenantA, status: "suspended" });
+    assert.equal((await CONTROL.inspect({ id: tenantA })).status, "suspended");
+    assert.equal((await call(a, "/v1/status", created.adminKey)).status, 401);
+    await CONTROL.setStatus({ id: tenantA, status: "active" });
+    assert.equal((await call(a, "/v1/status", created.adminKey)).status, 200);
+    await assert.rejects(
+      async () => CONTROL.setStatus({ id: "missingtenant0", status: "active" }),
+      /tenant_not_found/,
+    );
     await OPERATOR.setStatus({ id: tenantA, status: "suspended" });
     assert.equal((await CONTROL.inspect({ id: tenantA })).status, "suspended");
     await OPERATOR.rotateRoleKey({ id: tenantA, role: "admin" });
@@ -898,6 +907,9 @@ test("private platform bindings work with public platform HTTP off", async () =>
         { actor: "operator-binding", operation: "erase", outcome: "ok" },
         { actor: "operator-binding", operation: "rotate_admin", outcome: "ok" },
         { actor: "operator-binding", operation: "suspend", outcome: "ok" },
+        { actor: "control-binding", operation: "reactivate", outcome: "failed" },
+        { actor: "control-binding", operation: "reactivate", outcome: "ok" },
+        { actor: "control-binding", operation: "suspend", outcome: "ok" },
         { actor: "control-binding", operation: "provision", outcome: "ok" },
       ],
     );
