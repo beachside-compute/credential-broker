@@ -179,7 +179,9 @@ function options(
         installationToken({ tenant, installationId }) {
           if (installationId === 13) throw new Error("installation_not_found");
           minted++;
-          return { token: \`ghs_\${tenant}_\${installationId}_\${minted}\`, expiresAt: new Date(Date.now() + 3600000).toISOString() };
+          // Installation 7's tokens have less than ten minutes left, so none is reused.
+          const lifetime = installationId === 7 ? 540000 : 3600000;
+          return { token: \`ghs_\${tenant}_\${installationId}_\${minted}\`, expiresAt: new Date(Date.now() + lifetime).toISOString() };
         }
       }
       export default { fetch: () => new Response(null, { status: 404 }) };`,
@@ -680,6 +682,28 @@ test("GitHub App installations get their tokens from the control plane, hosted o
     assert.equal(first, `x-access-token:ghs_${tenantA}_4242_1`);
     // The token is reused while it has time left.
     assert.equal(await upstream(), first);
+
+    assert.equal((await app("github-short", 7)).status, 201);
+    assert.equal(
+      (await call(a, "/v1/admin/issuer-permissions/github-short", keysA.adminKey, "PUT")).status,
+      200,
+    );
+    const short = grantToken.parse(await (await issue(a, keysA.issuerKey, "github-short")).json());
+
+    const shortAuth = async () => {
+      const reply = await call(
+        a,
+        "/org/repo.git/info/refs?service=git-upload-pack",
+        `Basic ${Buffer.from(`x-access-token:${short.token}`).toString("base64")}`,
+      );
+
+      const { auth } = z.object({ auth: z.string() }).parse(await reply.json());
+
+      return Buffer.from(auth.replace(/^Basic /, ""), "base64").toString();
+    };
+
+    assert.equal(await shortAuth(), `x-access-token:ghs_${tenantA}_7_2`);
+    assert.equal(await shortAuth(), `x-access-token:ghs_${tenantA}_7_3`);
 
     assert.equal((await app("github-missing", 13)).status, 201);
     assert.equal(
