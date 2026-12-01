@@ -31,6 +31,11 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
   inspect(request: z.input<typeof idInput>) {
     return inspectTenant(this.env, request);
   }
+
+  // Suspend and reactivate only: reversible, unlike erase and key rotation, which stay operator-only.
+  setStatus(request: z.input<typeof stateInput>) {
+    return setTenantStatus(this.env, "control-binding", request);
+  }
 }
 
 export class PlatformOperator extends WorkerEntrypoint<Env> {
