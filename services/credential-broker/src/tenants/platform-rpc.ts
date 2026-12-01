@@ -10,10 +10,12 @@ import {
   pageInput,
   platformAuditLog,
   provisionTenant,
+  quotaInput,
   rewrapTenantKeys,
   rotateTenantRoleKey,
   roleInput,
   stateInput,
+  setTenantQuota,
   setTenantStatus,
 } from "./platform-operations";
 import { rotateTenantDataKey } from "./rotate-data-key";
@@ -30,6 +32,10 @@ export class PlatformControl extends WorkerEntrypoint<Env> {
 
   inspect(request: z.input<typeof idInput>) {
     return inspectTenant(this.env, request);
+  }
+
+  setQuota(request: z.input<typeof quotaInput>) {
+    return setTenantQuota(this.env, "control-binding", request);
   }
 }
 

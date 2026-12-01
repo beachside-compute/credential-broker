@@ -3,6 +3,7 @@ import type { Principal } from "../auth";
 import { brokerIntegration } from "../integrations/definitions";
 import { integrations, issuerIntegrations } from "../integrations/schema";
 import { grants } from "../grants/schema";
+import { tenant } from "../tenants/schema";
 import type { Trip, TripRequest } from "../canaries/types";
 import type {
   GrantRecord,
@@ -78,7 +79,10 @@ export async function create(
       .where(and(eq(grants.owner, record.owner), gt(grants.expiresAt, now)))
       .get()!;
 
-    if (total >= maxActiveGrants || owned >= maxActiveGrantsPerOwner) return { status: "limit" };
+    const cap = store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota?.activeGrants;
+
+    if (total >= (cap ?? maxActiveGrants) || owned >= maxActiveGrantsPerOwner)
+      return { status: "limit" };
 
     const { id, hash, owner, expiresAt, traceparent, label } = record;
     store.db

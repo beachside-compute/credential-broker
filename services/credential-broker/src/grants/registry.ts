@@ -12,6 +12,7 @@ import type {
 } from "../integrations/types";
 import type { TripRequest } from "../canaries/types";
 import type { TenantRole } from "../tenants/identity";
+import type { TenantQuota } from "../tenants/quota";
 import type {
   TenantProvision,
   GrantRecord,
@@ -111,6 +112,14 @@ export class GrantRegistry extends DurableObject {
 
   setStoredConfig(config: TenantConfig) {
     return tenantKeys.setStoredConfig(this.store, config);
+  }
+
+  quota() {
+    return tenantKeys.quota(this.store);
+  }
+
+  setQuota(quota: TenantQuota) {
+    return tenantKeys.setQuota(this.store, quota);
   }
 
   storedWorkflows() {

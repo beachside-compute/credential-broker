@@ -906,6 +906,59 @@ test("private platform bindings work with public platform HTTP off", async () =>
   }
 });
 
+test("a platform quota caps one tenant's grants and brokered requests", async () => {
+  const { runtime, call, seed, issue } = fixture(true, true, undefined, true);
+
+  try {
+    const { CONTROL } = await runtime.getBindings<{
+      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "setQuota">;
+    }>("platform-client");
+
+    const [left, right] = await Promise.all([
+      CONTROL.provision({ id: tenantA }),
+      CONTROL.provision({ id: tenantB }),
+    ]);
+
+    await Promise.all([
+      seed(a, left.adminKey, "model", "upstream-a"),
+      seed(b, right.adminKey, "model", "upstream-b"),
+    ]);
+
+    const quota = { activeGrants: 2, requestsPerMinute: 1 };
+    assert.deepEqual((await CONTROL.setQuota({ id: tenantA, quota })).quota, quota);
+    assert.deepEqual((await CONTROL.inspect({ id: tenantA })).quota, quota);
+    assert.deepEqual((await CONTROL.inspect({ id: tenantB })).quota, {});
+
+    const [first, second] = await Promise.all([
+      issue(a, left.issuerKey).then(async (r) => grantToken.parse(await r.json())),
+      issue(a, left.issuerKey).then(async (r) => grantToken.parse(await r.json())),
+    ]);
+
+    await error(await issue(a, left.issuerKey), 429, "grant_limit");
+
+    const other = grantToken.parse(await (await issue(b, right.issuerKey)).json());
+
+    assert.equal((await call(a, gatewayPath, first.token, "POST")).status, 200);
+    await error(await call(a, gatewayPath, second.token, "POST"), 429, "tenant_request_limit");
+    assert.equal((await call(b, gatewayPath, other.token, "POST")).status, 200);
+
+    await assert.rejects(
+      async () => CONTROL.setQuota({ id: tenantA, quota: { activeGrants: 0 } }),
+      /invalid_tenant_quota/,
+    );
+    await assert.rejects(
+      async () => CONTROL.setQuota({ id: "unknowntenant", quota: {} }),
+      /tenant_not_found/,
+    );
+
+    await CONTROL.setQuota({ id: tenantA, quota: {} });
+    assert.equal((await issue(a, left.issuerKey)).status, 201);
+    assert.equal((await call(a, gatewayPath, second.token, "POST")).status, 200);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 test("opt-in platform HTTP separates the routine and operator bearer credentials", async () => {
   const { runtime, call, provision } = fixture();
 

@@ -16,6 +16,7 @@ import {
   provisionTenant,
   rewrapTenantKeys,
   rotateTenantRoleKey,
+  setTenantQuota,
   setTenantStatus,
   stateInput,
 } from "./platform-operations";
@@ -102,6 +103,17 @@ platformRoutes.get("/tenants/:id", async (context) => {
   if (context.get("platformRole") !== "control") return denied("control");
 
   return privateJson(await inspectTenant(context.env, { id: context.req.param("id") }));
+});
+
+platformRoutes.put("/tenants/:id/quota", async (context) => {
+  if (context.get("platformRole") !== "control") return denied("control");
+
+  return privateJson(
+    await setTenantQuota(context.env, "control-http", {
+      id: context.req.param("id"),
+      quota: await readJson(context.req.raw, 1024),
+    }),
+  );
 });
 
 platformRoutes.patch("/tenants/:id", async (context) => {

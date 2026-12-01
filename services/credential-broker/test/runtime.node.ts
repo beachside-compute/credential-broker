@@ -1236,7 +1236,7 @@ test(
       });
 
       assert.deepEqual(await storage.exec("SELECT COUNT(*) AS count FROM __drizzle_migrations"), [
-        { count: 9 },
+        { count: 10 },
       ]);
 
       const path = "/gateway/openai/v1/models";

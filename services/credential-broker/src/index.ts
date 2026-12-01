@@ -365,6 +365,8 @@ app.all("*", async (context) => {
 
   if (authorized.status === "forbidden") return failure(403, "integration_forbidden");
 
+  if (authorized.status === "over_quota") return failure(429, "tenant_request_limit");
+
   if (authorized.status !== "allowed") return failure(429, "grant_request_limit");
 
   const origin = parseTraceparent(authorized.traceparent);

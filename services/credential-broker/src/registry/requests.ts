@@ -92,6 +92,19 @@ export function authorize(
       return { status: "busy" };
     }
 
+    const tenantCap = hosted?.quota?.requestsPerMinute;
+
+    if (tenantCap) {
+      const tenantUsed = hosted.requestWindow === window ? hosted.requestCount : 0;
+
+      if (tenantUsed >= tenantCap) return { status: "over_quota" };
+
+      store.db
+        .update(tenant)
+        .set({ requestWindow: window, requestCount: tenantUsed + 1 })
+        .run();
+    }
+
     const leaseId = crypto.randomUUID();
     store.db
       .update(grants)

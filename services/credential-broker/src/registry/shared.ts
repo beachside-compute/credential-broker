@@ -104,7 +104,7 @@ export type Authorization =
       keyState: TenantKeyState | null;
     }
   | { status: "invalid"; trip?: Trip }
-  | { status: "forbidden" | "busy" };
+  | { status: "forbidden" | "busy" | "over_quota" };
 
 export type EnvelopeColumn =
   | typeof integrations.credential

@@ -5,6 +5,7 @@ import { localKeyService } from "./data-key";
 import type { PlatformAction, PlatformActor, tenants } from "./directory-schema";
 import { brokerHosts } from "./hosts";
 import { initialTenantKeyVersion, tenantId, tenantRole } from "./identity";
+import { tenantQuota } from "./quota";
 import { invalidateActive, tenantDirectory } from "./resolve";
 import { newRoleKey } from "./role-keys";
 import { invalidateTenantKeyring, tenantStore } from "./tenant";
@@ -19,6 +20,8 @@ export const pageInput = z.strictObject({
 export const stateInput = idInput.extend({ status: z.enum(["active", "suspended"]) });
 
 export const roleInput = idInput.extend({ role: tenantRole });
+
+export const quotaInput = idInput.extend({ quota: tenantQuota });
 
 export const auditInput = z.strictObject({
   before: z.int().positive().optional(),
@@ -111,12 +114,30 @@ export async function inspectTenant(env: Env, request: z.input<typeof idInput>) 
 
   if (!row) return tenantNotFound();
 
-  const counts =
+  const store =
     !row.deleting && (row.status === "active" || row.status === "suspended")
-      ? await tenantStore(env, id).counts()
+      ? tenantStore(env, id)
       : undefined;
 
-  return { ...tenantView(row), counts };
+  const [counts, quota] = store ? await Promise.all([store.counts(), store.quota()]) : [];
+
+  return { ...tenantView(row), counts, quota };
+}
+
+/** Replaces the tenant's quota. An empty quota leaves only the broker's built-in caps. */
+export async function setTenantQuota(
+  env: Env,
+  actor: PlatformActor,
+  request: z.input<typeof quotaInput>,
+) {
+  const { id } = input(idInput, { id: request?.id }, "tenant_not_found", 404);
+  const { quota } = input(quotaInput, request, "invalid_tenant_quota");
+
+  return auditOperation(env, actor, id, "set_quota", async () => {
+    await (await operableTenant(env, id)).setQuota(quota);
+
+    return { id, quota };
+  });
 }
 
 export async function setTenantStatus(

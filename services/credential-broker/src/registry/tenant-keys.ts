@@ -2,6 +2,7 @@ import { and, count, eq, ne } from "drizzle-orm";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import migrations from "../../drizzle/migrations";
 import type { TenantConfig } from "../config";
+import type { TenantQuota } from "../tenants/quota";
 import type { CredentialReference, EncryptedCredential } from "../credentials/source";
 import { integrations } from "../integrations/schema";
 import { alertDestinations } from "../canaries/schema";
@@ -251,6 +252,14 @@ export function storedConfig(store: RegistryStore): TenantConfig {
 
 export function setStoredConfig(store: RegistryStore, config: TenantConfig): void {
   store.db.update(tenant).set({ config }).run();
+}
+
+export function quota(store: RegistryStore): TenantQuota {
+  return store.db.select({ quota: tenant.quota }).from(tenant).get()?.quota ?? {};
+}
+
+export function setQuota(store: RegistryStore, quota: TenantQuota): void {
+  store.db.update(tenant).set({ quota }).run();
 }
 
 export async function destroy(store: RegistryStore): Promise<void> {
