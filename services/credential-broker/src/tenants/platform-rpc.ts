@@ -8,6 +8,7 @@ import {
   inspectTenant,
   listTenants,
   pageInput,
+  PlatformError,
   platformAuditLog,
   provisionTenant,
   quotaInput,
@@ -23,45 +24,51 @@ import type { KeyRotationRequest } from "./rotate-data-key";
 
 const actor = "control-binding";
 
-/** The hosted control plane's private interface to tenant lifecycle. There is no HTTP equivalent. */
+function tenancy(env: Env): Env {
+  // SAFETY: Env declares DIRECTORY, but a single-tenant deployment has no directory binding.
+  if (!(env as Partial<Env>).DIRECTORY) throw new PlatformError(503, "tenancy_unconfigured");
+
+  return env;
+}
+
 export class PlatformControl extends WorkerEntrypoint<Env> {
   provision(request: z.input<typeof idInput>) {
-    return provisionTenant(this.env, actor, request);
+    return provisionTenant(tenancy(this.env), actor, request);
   }
 
   list(request: z.input<typeof pageInput> = {}) {
-    return listTenants(this.env, request);
+    return listTenants(tenancy(this.env), request);
   }
 
   inspect(request: z.input<typeof idInput>) {
-    return inspectTenant(this.env, request);
+    return inspectTenant(tenancy(this.env), request);
   }
 
   setStatus(request: z.input<typeof stateInput>) {
-    return setTenantStatus(this.env, actor, request);
+    return setTenantStatus(tenancy(this.env), actor, request);
   }
 
   setQuota(request: z.input<typeof quotaInput>) {
-    return setTenantQuota(this.env, actor, request);
+    return setTenantQuota(tenancy(this.env), actor, request);
   }
 
   rotateRoleKey(request: z.input<typeof roleInput>) {
-    return rotateTenantRoleKey(this.env, actor, request);
+    return rotateTenantRoleKey(tenancy(this.env), actor, request);
   }
 
   rewrap(request: z.input<typeof idInput>) {
-    return rewrapTenantKeys(this.env, actor, request);
+    return rewrapTenantKeys(tenancy(this.env), actor, request);
   }
 
   rotateDataKey(request: KeyRotationRequest) {
-    return rotateTenantDataKey(this.env, actor, request);
+    return rotateTenantDataKey(tenancy(this.env), actor, request);
   }
 
   erase(request: z.input<typeof idInput>) {
-    return eraseTenant(this.env, actor, request);
+    return eraseTenant(tenancy(this.env), actor, request);
   }
 
   auditLog(request: z.input<typeof auditInput> = {}) {
-    return platformAuditLog(this.env, request);
+    return platformAuditLog(tenancy(this.env), request);
   }
 }

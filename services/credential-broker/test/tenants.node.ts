@@ -96,7 +96,6 @@ function options(
   root = "v1",
   registry = true,
   policyEntry?: TrustedIssuer,
-  rpc = true,
   routing = enabled,
   githubApp = false,
   tenantQuota?: TenantQuota,
@@ -177,13 +176,11 @@ function options(
     compatibilityDate: "2026-09-25",
   };
 
-  const workers = [broker, ...(rpc ? [client] : []), ...(githubApp ? [tokens] : [])];
+  const workers = [broker, client, ...(githubApp ? [tokens] : [])];
 
   return {
     alerts,
-    worker: convertV4MiniflareOptions(
-      workers.length > 1 ? { unsafeInspectDurableObjects: true, workers } : broker,
-    ),
+    worker: convertV4MiniflareOptions({ unsafeInspectDurableObjects: true, workers }),
   };
 }
 
@@ -191,7 +188,6 @@ function fixture(
   enabled = true,
   registry = true,
   entry?: TrustedIssuer,
-  rpc = true,
   routing = enabled,
   githubApp = false,
   tenantQuota?: TenantQuota,
@@ -201,7 +197,6 @@ function fixture(
     "v1",
     registry,
     entry,
-    rpc,
     routing,
     githubApp,
     tenantQuota,
@@ -633,7 +628,7 @@ test("platform lifecycle hides missing tenants, rotates roles, and confines aler
 });
 
 test("GitHub App installations get their tokens from the control plane, hosted only", async () => {
-  const { runtime, call, provision, issue } = fixture(true, true, undefined, true, true, true);
+  const { runtime, call, provision, issue } = fixture(true, true, undefined, true, true);
 
   try {
     const keysA = await provision(tenantA);
@@ -730,7 +725,7 @@ test("unconfigured tenancy rejects hosted requests without the directory binding
   const { runtime, call, control } = fixture(false);
 
   try {
-    await assert.rejects(async () => (await control()).list());
+    await assert.rejects(async () => (await control()).list(), /tenancy_unconfigured/);
     await error(await call(a, gatewayPath, `bsg_${"a".repeat(64)}`, "POST"), 401, "grant_invalid");
     assert.equal((await call(domain, "/v1/status", admin)).status, 200);
   } finally {
@@ -945,7 +940,7 @@ test("a pinned issuer works on the default hostname without a directory", async 
       "administrator_authentication_required",
     );
     await error(await issue(a, await signed()), 401, "orchestrator_authentication_required");
-    await assert.rejects(async () => (await control()).list());
+    await assert.rejects(async () => (await control()).list(), /tenancy_unconfigured/);
   } finally {
     await runtime.dispose();
   }
@@ -1059,7 +1054,6 @@ test("the deployment's default quota caps every tenant until the control plane o
     true,
     undefined,
     true,
-    true,
     false,
     defaults,
   );
@@ -1138,7 +1132,7 @@ test("the deployment's default quota caps every tenant until the control plane o
 });
 
 test("platform provisioning requires a hostname suffix", async () => {
-  const { runtime, control } = fixture(true, true, undefined, true, false);
+  const { runtime, control } = fixture(true, true, undefined, false);
 
   try {
     const CONTROL = await control();
