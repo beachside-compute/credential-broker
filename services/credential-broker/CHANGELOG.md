@@ -1,5 +1,19 @@
 # @beachside-internal/credential-broker
 
+## 0.5.0
+
+### Minor Changes
+
+- b75994f: `PlatformControl` can suspend and reactivate a tenant with `setStatus`, so a control plane can cut off an account it disables.
+- de847ac: Hosted tenants can add a GitHub integration backed by a GitHub App installation: `{ "source": "github-app", "installationId": <id> }`. The broker asks the control plane's token service, bound as `GITHUB_APP_TOKENS`, for an installation token on every use, so an installation the control plane unlinks stops working at once. The App's private key stays with the control plane. Brokers without that binding, and the default tenant, refuse this source.
+- db4e744: Multi-tenant platform operations are RPC only. `PlatformControl` now carries every platform operation (it absorbs `PlatformOperator`, which is removed), and the optional platform HTTP API under `/v1/platform`, `BROKER_PLATFORM_HTTP_ENABLED`, the platform keys and `deploy:setup --platform-key-only` are gone. Single-tenant self-hosting is unchanged. Audit rows now record one actor, `control-binding`, for every operation, so the log no longer separates routine from operator calls. Without tenancy configured, platform calls fail with `tenancy_unconfigured`.
+- 9499ff9: Manage the GitHub Actions workflows a broker trusts at runtime with `workflow add`, `workflow list` and `workflow delete`, without redeploying. `BROKER_CONFIG.githubActions` seeds the list until the first change.
+- d94b708: Cap hosted tenants' active grants and brokered requests per minute: set defaults with `tenantQuota` in `BROKER_CONFIG`, and override them per tenant with `PlatformControl.setQuota`. Tenant admins cannot change the quota, and `inspect` reports it.
+
+### Patch Changes
+
+- dc312ff: Accept a trusted issuer and JWKS URI over plain HTTP on `localhost`, `127.0.0.1` or `[::1]`, so a control plane running locally can sign tokens for a local broker.
+
 ## 0.4.0
 
 ### Minor Changes
