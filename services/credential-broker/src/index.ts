@@ -78,6 +78,11 @@ app.onError((error) =>
 
 app.route("/v1/admin", adminRoutes);
 
+// The retired platform HTTP API; without this, `/v1/platform/info/refs` would reach the Git proxy.
+app.all("/v1/platform/*", () => failure(404, "unsupported_route"));
+
+app.all("/v1/platform", () => failure(404, "unsupported_route"));
+
 app.post("/v1/grants", async (context) => {
   const tenant = await resolveTenant(context);
 

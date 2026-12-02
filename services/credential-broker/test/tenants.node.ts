@@ -977,11 +977,9 @@ test("the control plane runs every platform operation over its private binding",
   try {
     const CONTROL = await control();
 
-    await error(
-      await call(domain, "/v1/platform/tenants", "platform-fixture-0123456789abcdef"),
-      404,
-      "unsupported_route",
-    );
+    for (const path of ["/v1/platform/tenants", "/v1/platform/info/refs", "/v1/platform"]) {
+      await error(await call(domain, path, `bsg_${"a".repeat(64)}`), 404, "unsupported_route");
+    }
 
     const created = await CONTROL.provision({ id: tenantA });
     assert.equal((await CONTROL.inspect({ id: tenantA })).status, "active");
