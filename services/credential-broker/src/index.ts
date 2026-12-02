@@ -21,9 +21,8 @@ import type { Tenant } from "./tenants/tenant";
 import { resolveTenant } from "./tenants/resolve";
 import { defaultTenant } from "./tenants/identity";
 import { isBrokerHost } from "./tenants/hosts";
-import { platformRoutes } from "./tenants/platform";
 
-export { PlatformControl, PlatformOperator } from "./tenants/platform-rpc";
+export { PlatformControl } from "./tenants/platform-rpc";
 
 export { TenantDirectory } from "./tenants/directory";
 
@@ -78,8 +77,6 @@ app.onError((error) =>
 );
 
 app.route("/v1/admin", adminRoutes);
-
-app.route("/v1/platform", platformRoutes);
 
 app.post("/v1/grants", async (context) => {
   const tenant = await resolveTenant(context);

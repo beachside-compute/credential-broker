@@ -6,7 +6,7 @@ import { generateKeyPair, exportJWK, SignJWT } from "jose";
 import { convertV4MiniflareOptions, Miniflare, Response as RuntimeResponse } from "miniflare";
 import { z } from "zod";
 import type { V4WorkerOptions } from "miniflare";
-import type { PlatformControl, PlatformOperator } from "../src/tenants/platform-rpc";
+import type { PlatformControl } from "../src/tenants/platform-rpc";
 import type { TenantQuota } from "../src/tenants/quota";
 import { brokerHosts, isBrokerHost, requestTenant } from "../src/tenants/hosts";
 import { resealDestination, tripRequest } from "../src/canaries/alerts";
@@ -19,10 +19,6 @@ import { createCredentialBrokerAdmin } from "../../../src/admin";
 const admin = "default-admin-fixture-0123456789abcdef";
 
 const issuer = "default-issuer-fixture-0123456789abcdef";
-
-const platform = "platform-fixture-0123456789abcdef";
-
-const platformOperator = "platform-operator-fixture-0123456789abcdef";
 
 const domain = "broker.example.org";
 
@@ -37,8 +33,6 @@ const a = `${tenantA}.${domain}`;
 const b = `${tenantB}.${domain}`;
 
 const host = `${unknown}.${domain}`;
-
-const platformPath = "/v1/platform/tenants";
 
 const integrationPath = "/v1/admin/integrations";
 
@@ -102,7 +96,6 @@ function options(
   root = "v1",
   registry = true,
   policyEntry?: TrustedIssuer,
-  rpc = false,
   routing = enabled,
   githubApp = false,
   tenantQuota?: TenantQuota,
@@ -134,11 +127,6 @@ function options(
         ...(policyEntry && { trustedIssuers: [policyEntry] }),
         ...(tenantQuota && { tenantQuota }),
       }),
-      ...(enabled && {
-        BROKER_PLATFORM_KEY: platform,
-        BROKER_PLATFORM_OPERATOR_KEY: platformOperator,
-        ...(!rpc && { BROKER_PLATFORM_HTTP_ENABLED: "true" }),
-      }),
     },
     async outboundService(request) {
       const url = new URL(request.url);
@@ -168,7 +156,6 @@ function options(
     compatibilityDate: "2026-09-25",
     serviceBindings: {
       CONTROL: { name: "broker", entrypoint: "PlatformControl" },
-      OPERATOR: { name: "broker", entrypoint: "PlatformOperator" },
     },
   };
 
@@ -189,13 +176,11 @@ function options(
     compatibilityDate: "2026-09-25",
   };
 
-  const workers = [broker, ...(rpc ? [client] : []), ...(githubApp ? [tokens] : [])];
+  const workers = [broker, client, ...(githubApp ? [tokens] : [])];
 
   return {
     alerts,
-    worker: convertV4MiniflareOptions(
-      workers.length > 1 ? { unsafeInspectDurableObjects: true, workers } : broker,
-    ),
+    worker: convertV4MiniflareOptions({ unsafeInspectDurableObjects: true, workers }),
   };
 }
 
@@ -203,7 +188,6 @@ function fixture(
   enabled = true,
   registry = true,
   entry?: TrustedIssuer,
-  rpc = false,
   routing = enabled,
   githubApp = false,
   tenantQuota?: TenantQuota,
@@ -213,7 +197,6 @@ function fixture(
     "v1",
     registry,
     entry,
-    rpc,
     routing,
     githubApp,
     tenantQuota,
@@ -240,23 +223,25 @@ function fixture(
     });
   }
 
-  const operate = <Payload>(path = "", method = "GET", payload?: Payload) =>
-    call(
-      domain,
-      platformPath + path,
-      method === "PATCH" || method === "DELETE" || (method === "POST" && path)
-        ? platformOperator
-        : platform,
-      method,
-      payload,
-    );
+  type Control = Pick<
+    PlatformControl,
+    | "provision"
+    | "list"
+    | "inspect"
+    | "setStatus"
+    | "setQuota"
+    | "rotateRoleKey"
+    | "rewrap"
+    | "rotateDataKey"
+    | "erase"
+    | "auditLog"
+  >;
+
+  const control = async () =>
+    (await runtime.getBindings<{ CONTROL: Control }>("platform-client")).CONTROL;
 
   async function provision(id: string) {
-    const reply = await operate("", "POST", { id });
-    assert.equal(reply.status, 201);
-    assert.equal(reply.headers.get("cache-control"), "no-store");
-
-    return keys.parse(await reply.json());
+    return keys.parse(await (await control()).provision({ id }));
   }
 
   async function seed(hostname: string, key: string, id: string, value: string, kind = "openai") {
@@ -279,7 +264,7 @@ function fixture(
   const storage = (id: string) =>
     runtime.unsafeGetDurableObjectStorage("broker", "GrantRegistry", { name: `tenant/${id}` });
 
-  return { runtime, alerts, call, operate, provision, seed, issue, storage };
+  return { runtime, alerts, call, control, provision, seed, issue, storage };
 }
 
 type Fixture = ReturnType<typeof fixture>;
@@ -470,7 +455,7 @@ test("host selection isolates authorization, data keys, credentials and limits",
     // A runtime restart clears the isolate's data-key cache.
     await error(await call(b, "/v1/status", right.adminKey), 503, "broker_unavailable");
 
-    assert.equal((await broker.operate(`/${tenantA}/rewrap`, "POST")).status, 204);
+    await (await broker.control()).rewrap({ id: tenantA });
     const [rewrapped] = await (await storage(tenantA)).exec("SELECT wrapped FROM data_keys");
     assert.equal(
       z.object({ keyVersion: z.literal("v2") }).safeParse(JSON.parse(String(rewrapped.wrapped)))
@@ -483,13 +468,14 @@ test("host selection isolates authorization, data keys, credentials and limits",
 });
 
 test("platform lifecycle hides missing tenants, rotates roles, and confines alerts", async () => {
-  const { runtime, call, operate, provision, seed, issue, storage, alerts } = fixture();
+  const { runtime, call, control, provision, seed, issue, storage, alerts } = fixture();
 
   try {
     const [left, right] = await Promise.all([provision(tenantA), provision(tenantB)]);
     await seed(a, left.adminKey, "model", "upstream-a");
     const grant = grantToken.parse(await (await issue(a, left.issuerKey)).json());
-    const listing = await (await operate("?limit=1")).json();
+    const platform = await control();
+    const listing = await platform.list({ limit: 1 });
 
     const page = z.object({
       tenants: z.tuple([z.object({ id: z.literal(tenantA) })]),
@@ -581,7 +567,6 @@ test("platform lifecycle hides missing tenants, rotates roles, and confines aler
     for (const [path, method, code] of [
       [gatewayPath, "POST", "grant_invalid"],
       [integrationPath, "GET", "administrator_authentication_required"],
-      [platformPath, "GET", "platform_authentication_required"],
     ]) {
       const canary = grantToken.parse(
         await (
@@ -599,7 +584,7 @@ test("platform lifecycle hides missing tenants, rotates roles, and confines aler
       assert.equal(alerts.length, expected);
     }
 
-    assert.deepEqual(alerts, ["/a", "/a", "/a"]);
+    assert.deepEqual(alerts, ["/a", "/a"]);
 
     await store.exec(
       "UPDATE integrations SET credential = ? WHERE id = 'model'",
@@ -607,15 +592,17 @@ test("platform lifecycle hides missing tenants, rotates roles, and confines aler
     );
     await error(await call(a, gatewayPath, grant.token, "POST"), 503, "credential_unavailable");
 
-    const rotation = await operate(`/${tenantA}/keys/admin/rotate`, "POST");
-    const rotated = rotatedKey.parse(await rotation.json()).key;
+    const rotated = rotatedKey.parse(
+      await platform.rotateRoleKey({ id: tenantA, role: "admin" }),
+    ).key;
+
     await error(
       await call(a, integrationPath, left.adminKey),
       401,
       "administrator_authentication_required",
     );
     assert.equal((await call(a, integrationPath, rotated)).status, 200);
-    assert.equal((await operate(`/${tenantA}`, "PATCH", { status: "suspended" })).status, 200);
+    await platform.setStatus({ id: tenantA, status: "suspended" });
 
     for (const hostname of [a, host, b]) {
       await error(await call(hostname, gatewayPath, notGranted, "POST"), 401, "grant_invalid");
@@ -625,27 +612,23 @@ test("platform lifecycle hides missing tenants, rotates roles, and confines aler
         "orchestrator_authentication_required",
       );
       await error(await call(hostname, "/v1/status", issuer), 401, "authentication_required");
-      await error(
-        await call(hostname, platformPath, issuer),
-        401,
-        "platform_authentication_required",
-      );
+      await error(await call(hostname, "/v1/platform/tenants", issuer), 404, "unsupported_route");
     }
 
-    assert.equal((await operate(`/${tenantA}`, "PATCH", { status: "active" })).status, 200);
+    await platform.setStatus({ id: tenantA, status: "active" });
     assert.equal((await call(a, integrationPath, rotated)).status, 200);
-    assert.equal((await operate(`/${tenantA}`, "DELETE")).status, 204);
-    assert.equal((await operate(`/${tenantA}`, "DELETE")).status, 204);
+    await platform.erase({ id: tenantA });
+    await platform.erase({ id: tenantA });
     assert.deepEqual(await store.exec("SELECT id FROM tenant"), []);
     assert.deepEqual(await store.exec("SELECT id FROM integrations"), []);
-    await error(await operate("", "POST", { id: tenantA }), 409, "tenant_exists");
+    await assert.rejects(async () => platform.provision({ id: tenantA }), /tenant_exists/);
   } finally {
     await runtime.dispose();
   }
 });
 
 test("GitHub App installations get their tokens from the control plane, hosted only", async () => {
-  const { runtime, call, provision, issue } = fixture(true, true, undefined, false, true, true);
+  const { runtime, call, provision, issue } = fixture(true, true, undefined, true, true);
 
   try {
     const keysA = await provision(tenantA);
@@ -739,10 +722,10 @@ test("without the token service, GitHub App installations are refused", async ()
 });
 
 test("unconfigured tenancy rejects hosted requests without the directory binding", async () => {
-  const { runtime, call, operate } = fixture(false);
+  const { runtime, call, control } = fixture(false);
 
   try {
-    await error(await operate(), 404, "unsupported_route");
+    await assert.rejects(async () => (await control()).list(), /tenancy_unconfigured/);
     await error(await call(a, gatewayPath, `bsg_${"a".repeat(64)}`, "POST"), 401, "grant_invalid");
     assert.equal((await call(domain, "/v1/status", admin)).status, 200);
   } finally {
@@ -829,7 +812,7 @@ async function signed({
 }
 
 test("trusted issuers act on one hosted subdomain and own only their subject's grants", async () => {
-  const { runtime, call, operate, provision, seed, issue } = fixture(true, true, policyEntry);
+  const { runtime, call, control, provision, seed, issue } = fixture(true, true, policyEntry);
 
   try {
     const tenant = await provision(tenantA);
@@ -927,7 +910,7 @@ test("trusted issuers act on one hosted subdomain and own only their subject's g
       401,
       "orchestrator_authentication_required",
     );
-    assert.equal((await operate(`/${tenantA}`, "PATCH", { status: "suspended" })).status, 200);
+    await (await control()).setStatus({ id: tenantA, status: "suspended" });
     await error(await issue(a, issuerToken), 401, "orchestrator_authentication_required");
   } finally {
     await runtime.dispose();
@@ -936,7 +919,7 @@ test("trusted issuers act on one hosted subdomain and own only their subject's g
 
 test("a pinned issuer works on the default hostname without a directory", async () => {
   const entry: TrustedIssuer = { ...policyEntry, roles: ["issuer"], tenant: tenantA };
-  const { runtime, call, seed, issue, operate } = fixture(false, true, entry);
+  const { runtime, call, seed, issue, control } = fixture(false, true, entry);
 
   try {
     assert.throws(() => parseConfig(JSON.stringify({ trustedIssuers: [policyEntry] })));
@@ -957,7 +940,7 @@ test("a pinned issuer works on the default hostname without a directory", async 
       "administrator_authentication_required",
     );
     await error(await issue(a, await signed()), 401, "orchestrator_authentication_required");
-    await error(await operate(), 404, "unsupported_route");
+    await assert.rejects(async () => (await control()).list(), /tenancy_unconfigured/);
   } finally {
     await runtime.dispose();
   }
@@ -988,17 +971,17 @@ test("trusted issuers use HTTPS, or plain HTTP only on a loopback host", () => {
     assert.throws(() => parse(issuer), issuer);
 });
 
-test("private platform bindings work with public platform HTTP off", async () => {
-  const { runtime, call } = fixture(true, true, undefined, true);
+test("the control plane runs every platform operation over its private binding", async () => {
+  const { runtime, call, control } = fixture();
 
   try {
-    const { CONTROL, OPERATOR } = await runtime.getBindings<{
-      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "list" | "setStatus">;
-      OPERATOR: Pick<PlatformOperator, "erase" | "rotateRoleKey" | "setStatus" | "auditLog">;
-    }>("platform-client");
+    const CONTROL = await control();
 
-    await error(await call(domain, platformPath, platform), 404, "unsupported_route");
-    await error(await call(domain, platformPath, platformOperator), 404, "unsupported_route");
+    await error(
+      await call(domain, "/v1/platform/tenants", "platform-fixture-0123456789abcdef"),
+      404,
+      "unsupported_route",
+    );
 
     const created = await CONTROL.provision({ id: tenantA });
     assert.equal((await CONTROL.inspect({ id: tenantA })).status, "active");
@@ -1009,9 +992,6 @@ test("private platform bindings work with public platform HTTP off", async () =>
     assert.equal((await call(a, "/v1/status", created.adminKey)).status, 200);
     await assert.rejects(async () => CONTROL.provision({ id: "default" }), /invalid_tenant/);
 
-    // SAFETY: Deliberately test a forbidden RPC method against the routine binding.
-    const wrongBinding = CONTROL as typeof CONTROL & Pick<typeof OPERATOR, "erase">;
-    await assert.rejects(async () => wrongBinding.erase({ id: tenantA }));
     await CONTROL.setStatus({ id: tenantA, status: "suspended" });
     assert.equal((await CONTROL.inspect({ id: tenantA })).status, "suspended");
     assert.equal((await call(a, "/v1/status", created.adminKey)).status, 401);
@@ -1021,24 +1001,24 @@ test("private platform bindings work with public platform HTTP off", async () =>
       async () => CONTROL.setStatus({ id: "missingtenant0", status: "active" }),
       /tenant_not_found/,
     );
-    await OPERATOR.setStatus({ id: tenantA, status: "suspended" });
+    await CONTROL.setStatus({ id: tenantA, status: "suspended" });
     assert.equal((await CONTROL.inspect({ id: tenantA })).status, "suspended");
-    await OPERATOR.rotateRoleKey({ id: tenantA, role: "admin" });
-    await OPERATOR.erase({ id: tenantA });
+    await CONTROL.rotateRoleKey({ id: tenantA, role: "admin" });
+    await CONTROL.erase({ id: tenantA });
 
-    const audit = await OPERATOR.auditLog();
-    const page = await OPERATOR.auditLog({ limit: 1, tenant: tenantA });
+    const audit = await CONTROL.auditLog();
+    const page = await CONTROL.auditLog({ limit: 1, tenant: tenantA });
     assert.equal(page.records[0].operation, "erase");
     assert.equal(
-      (await OPERATOR.auditLog({ before: page.next!, limit: 1 })).records[0].operation,
+      (await CONTROL.auditLog({ before: page.next!, limit: 1 })).records[0].operation,
       "rotate_admin",
     );
     assert.deepEqual(
       audit.records.map(({ actor, operation, outcome }) => ({ actor, operation, outcome })),
       [
-        { actor: "operator-binding", operation: "erase", outcome: "ok" },
-        { actor: "operator-binding", operation: "rotate_admin", outcome: "ok" },
-        { actor: "operator-binding", operation: "suspend", outcome: "ok" },
+        { actor: "control-binding", operation: "erase", outcome: "ok" },
+        { actor: "control-binding", operation: "rotate_admin", outcome: "ok" },
+        { actor: "control-binding", operation: "suspend", outcome: "ok" },
         { actor: "control-binding", operation: "reactivate", outcome: "failed" },
         { actor: "control-binding", operation: "reactivate", outcome: "ok" },
         { actor: "control-binding", operation: "suspend", outcome: "ok" },
@@ -1066,24 +1046,20 @@ async function inOneMinute(check: () => Promise<void>) {
   }
 }
 
-test("the deployment's default quota caps every tenant until the operator overrides it", async () => {
+test("the deployment's default quota caps every tenant until the control plane overrides it", async () => {
   const defaults = { activeGrants: 2, requestsPerMinute: 1 };
 
-  const { runtime, call, seed, issue } = fixture(
+  const { runtime, call, control, seed, issue } = fixture(
     true,
     true,
     undefined,
-    true,
     true,
     false,
     defaults,
   );
 
   try {
-    const { CONTROL, OPERATOR } = await runtime.getBindings<{
-      CONTROL: Pick<PlatformControl, "provision" | "inspect" | "setQuota">;
-      OPERATOR: Pick<PlatformOperator, "setQuota">;
-    }>("platform-client");
+    const CONTROL = await control();
 
     const [left, right] = await Promise.all([
       CONTROL.provision({ id: tenantA }),
@@ -1106,7 +1082,7 @@ test("the deployment's default quota caps every tenant until the operator overri
 
     await error(await issue(a, left.issuerKey), 429, "grant_limit");
 
-    await OPERATOR.setQuota({ id: tenantB, quota: { activeGrants: 3 } });
+    await CONTROL.setQuota({ id: tenantB, quota: { activeGrants: 3 } });
     assert.deepEqual((await CONTROL.inspect({ id: tenantB })).quota, {
       activeGrants: 3,
       requestsPerMinute: 1,
@@ -1116,7 +1092,7 @@ test("the deployment's default quota caps every tenant until the operator overri
     assert.ok(issuedB.every((reply) => reply.status === 201));
 
     await inOneMinute(async () => {
-      await OPERATOR.setQuota({ id: tenantA, quota: { requestsPerMinute: 1 } });
+      await CONTROL.setQuota({ id: tenantA, quota: { requestsPerMinute: 1 } });
       await error(
         await call(a, "/gateway/model/v1/not-proxied", first.token, "POST"),
         404,
@@ -1126,15 +1102,15 @@ test("the deployment's default quota caps every tenant until the operator overri
       await error(await call(a, gatewayPath, second.token, "POST"), 429, "tenant_request_limit");
     });
 
-    await OPERATOR.setQuota({ id: tenantA, quota: { requestsPerMinute: 5 } });
+    await CONTROL.setQuota({ id: tenantA, quota: { requestsPerMinute: 5 } });
     assert.equal((await call(a, gatewayPath, second.token, "POST")).status, 200);
 
     await assert.rejects(
-      async () => OPERATOR.setQuota({ id: tenantA, quota: { activeGrants: 0 } }),
+      async () => CONTROL.setQuota({ id: tenantA, quota: { activeGrants: 0 } }),
       /invalid_tenant_quota/,
     );
     await assert.rejects(
-      async () => OPERATOR.setQuota({ id: "unknowntenant", quota: {} }),
+      async () => CONTROL.setQuota({ id: "unknowntenant", quota: {} }),
       /tenant_not_found/,
     );
 
@@ -1144,10 +1120,10 @@ test("the deployment's default quota caps every tenant until the operator overri
     const renew = (id: string) =>
       call(a, `/v1/grants/${id}/renew`, left.issuerKey, "POST", { ttlSeconds: 600 });
 
-    await OPERATOR.setQuota({ id: tenantA, quota: { activeGrants: 1 } });
+    await CONTROL.setQuota({ id: tenantA, quota: { activeGrants: 1 } });
     await error(await renew(first.id), 429, "grant_limit");
 
-    await OPERATOR.setQuota({ id: tenantA, quota: {} });
+    await CONTROL.setQuota({ id: tenantA, quota: {} });
     assert.deepEqual((await CONTROL.inspect({ id: tenantA })).quota, defaults);
     assert.equal((await renew(first.id)).status, 200);
   } finally {
@@ -1155,46 +1131,11 @@ test("the deployment's default quota caps every tenant until the operator overri
   }
 });
 
-test("opt-in platform HTTP separates the routine and operator bearer credentials", async () => {
-  const { runtime, call, provision } = fixture();
+test("platform provisioning requires a hostname suffix", async () => {
+  const { runtime, control } = fixture(true, true, undefined, false);
 
   try {
-    await provision(tenantA);
-    await error(
-      await call(domain, `${platformPath}/${tenantA}`, platform, "DELETE"),
-      403,
-      "platform_operator_required",
-    );
-    await error(
-      await call(domain, platformPath, platformOperator),
-      403,
-      "platform_control_required",
-    );
-
-    await error(
-      await call(domain, `${platformPath}/${tenantA}/quota`, platformOperator, "PUT", {}),
-      404,
-      "unsupported_route",
-    );
-    assert.equal(
-      (await call(domain, `${platformPath}/${tenantA}`, platformOperator, "DELETE")).status,
-      204,
-    );
-  } finally {
-    await runtime.dispose();
-  }
-});
-
-test("platform provisioning requires a hostname suffix through HTTP and RPC", async () => {
-  const http = fixture(true, true, undefined, false, false);
-  const rpc = fixture(true, true, undefined, true, false);
-
-  try {
-    await error(await http.operate("", "POST", { id: tenantA }), 503, "tenant_domain_unconfigured");
-
-    const { CONTROL } = await rpc.runtime.getBindings<{
-      CONTROL: Pick<PlatformControl, "provision" | "list">;
-    }>("platform-client");
+    const CONTROL = await control();
 
     await assert.rejects(
       async () => CONTROL.provision({ id: tenantA }),
@@ -1202,18 +1143,15 @@ test("platform provisioning requires a hostname suffix through HTTP and RPC", as
     );
     assert.deepEqual((await CONTROL.list()).tenants, []);
   } finally {
-    await Promise.all([http.runtime.dispose(), rpc.runtime.dispose()]);
+    await runtime.dispose();
   }
 });
 
-test("an operator audit row remains visible after an outcome write fails", async () => {
-  const { runtime } = fixture(true, true, undefined, true);
+test("a platform audit row remains visible after an outcome write fails", async () => {
+  const { runtime, control } = fixture();
 
   try {
-    const { CONTROL, OPERATOR } = await runtime.getBindings<{
-      CONTROL: Pick<PlatformControl, "provision">;
-      OPERATOR: Pick<PlatformOperator, "rotateRoleKey" | "auditLog">;
-    }>("platform-client");
+    const CONTROL = await control();
 
     await CONTROL.provision({ id: tenantA });
 
@@ -1224,13 +1162,13 @@ test("an operator audit row remains visible after an outcome write fails", async
     await directory.exec(
       "CREATE TRIGGER fixture_audit_failure BEFORE UPDATE OF outcome ON platform_audit BEGIN SELECT RAISE(FAIL, 'fixture fault'); END",
     );
-    const result = await OPERATOR.rotateRoleKey({ id: tenantA, role: "issuer" });
+    const result = await CONTROL.rotateRoleKey({ id: tenantA, role: "issuer" });
     assert.equal(result.role, "issuer");
     await directory.exec(
       "UPDATE platform_audit SET started_at = 0 WHERE operation = 'rotate_issuer'",
     );
 
-    const [{ outcome, completion }] = (await OPERATOR.auditLog({ limit: 1 })).records;
+    const [{ outcome, completion }] = (await CONTROL.auditLog({ limit: 1 })).records;
     assert.equal(outcome, null);
     assert.equal(completion, "unconfirmed");
   } finally {
@@ -1239,7 +1177,7 @@ test("an operator audit row remains visible after an outcome write fails", async
 });
 
 test("tenant data key rotation resumes and retires the old key only after resealing", async () => {
-  const { runtime, call, operate, provision, seed, issue, storage } = fixture();
+  const { runtime, call, control, provision, seed, issue, storage } = fixture();
 
   try {
     const tenant = await provision(tenantA);
@@ -1262,14 +1200,9 @@ test("tenant data key rotation resumes and retires the old key only after reseal
     const store = await storage(tenantA);
     const [destination] = await store.exec("SELECT config FROM alert_destinations");
     const [credential] = await store.exec("SELECT credential FROM integrations WHERE id = 'model'");
-    const rotate = `/${tenantA}/data-key/rotate`;
+    const platform = await control();
 
     assert.equal((await call(a, gatewayPath, grant.token, "POST")).status, 200);
-    await error(
-      await call(domain, platformPath + rotate, platform, "POST"),
-      403,
-      "platform_operator_required",
-    );
 
     await store.exec(
       "UPDATE alert_destinations SET config = json_set(config, '$.ciphertext', 'corrupt')",
@@ -1277,23 +1210,19 @@ test("tenant data key rotation resumes and retires the old key only after reseal
     await store.exec(
       "UPDATE integrations SET credential = json_set(credential, '$.ciphertext', 'corrupt') WHERE id = 'model'",
     );
-    const badIntegration = await operate(rotate, "POST");
-    assert.equal(badIntegration.status, 409);
-    assert.deepEqual(await badIntegration.json(), {
-      error: "tenant_ciphertext_unavailable",
-      record: { kind: "integration", id: "model" },
-    });
+    await assert.rejects(
+      async () => platform.rotateDataKey({ id: tenantA }),
+      /tenant_ciphertext_unavailable: integration model/,
+    );
 
     await store.exec(
       "UPDATE integrations SET credential = ? WHERE id = 'model'",
       credential.credential,
     );
-    const badAlert = await operate(rotate, "POST");
-    assert.equal(badAlert.status, 409);
-    assert.deepEqual(await badAlert.json(), {
-      error: "tenant_ciphertext_unavailable",
-      record: { kind: "alert_destination", id: "alerts" },
-    });
+    await assert.rejects(
+      async () => platform.rotateDataKey({ id: tenantA }),
+      /tenant_ciphertext_unavailable: alert_destination alerts/,
+    );
     assert.deepEqual(await store.exec("SELECT active_data_key AS version FROM tenant"), [
       { version: "t2" },
     ]);
@@ -1311,12 +1240,17 @@ test("tenant data key rotation resumes and retires the old key only after reseal
     );
     await store.exec("UPDATE alert_destinations SET config = ?", destination.config);
 
-    const retry = await operate(rotate, "POST", { expectedKeyVersion: "t1" });
-    assert.equal(retry.status, 200);
-    assert.deepEqual(await retry.json(), { id: tenantA, keyVersion: "t2" });
-    const replay = await operate(rotate, "POST", { expectedKeyVersion: "t1" });
-    assert.equal(replay.status, 200);
-    assert.deepEqual(await replay.json(), { id: tenantA, keyVersion: "t2" });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await platform.rotateDataKey({ id: tenantA, expectedKeyVersion: "t1" });
+      assert.deepEqual(
+        { id: result.id, keyVersion: result.keyVersion },
+        {
+          id: tenantA,
+          keyVersion: "t2",
+        },
+      );
+    }
+
     assert.deepEqual(await store.exec("SELECT version FROM data_keys"), [{ version: "t2" }]);
     const [updated] = await store.exec("SELECT credential FROM integrations WHERE id = 'model'");
     assert.notEqual(updated.credential, credential.credential);
@@ -1336,13 +1270,10 @@ test("tenant data key rotation resumes and retires the old key only after reseal
 });
 
 test("a claimed canary delivery keeps the key snapshot across retirement", async () => {
-  const { runtime, call, seed, storage } = fixture(true, true, undefined, true);
+  const { runtime, call, control, seed, storage } = fixture();
 
   try {
-    const { CONTROL, OPERATOR } = await runtime.getBindings<{
-      CONTROL: Pick<PlatformControl, "provision">;
-      OPERATOR: Pick<PlatformOperator, "rotateDataKey">;
-    }>("platform-client");
+    const CONTROL = await control();
 
     const tenant = await CONTROL.provision({ id: tenantA });
     await seed(a, tenant.adminKey, "model", "rotation-canary");
@@ -1381,7 +1312,7 @@ test("a claimed canary delivery keeps the key snapshot across retirement", async
     const [delivery] = trip.deliveries;
     assert.equal(delivery.config.keyVersion, "t1");
 
-    const rotation = await OPERATOR.rotateDataKey({ id: tenantA, expectedKeyVersion: "t1" });
+    const rotation = await CONTROL.rotateDataKey({ id: tenantA, expectedKeyVersion: "t1" });
     assert.equal(rotation.id, tenantA);
     assert.equal(rotation.keyVersion, "t2");
     assert.deepEqual(await (await storage(tenantA)).exec("SELECT version FROM data_keys"), [
