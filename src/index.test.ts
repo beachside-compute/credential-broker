@@ -759,6 +759,8 @@ test("supports a per-request bearer token provider for trusted-issuer JWTs", asy
     message: "Invalid broker authentication",
   });
 
+  let transportCalls = 0;
+
   const failing = createCredentialBroker({
     url,
     auth: {
@@ -766,10 +768,44 @@ test("supports a per-request bearer token provider for trusted-issuer JWTs", asy
         throw new Error(key);
       },
     },
+    async fetch() {
+      transportCalls++;
+
+      return new Response(null, { status: 200 });
+    },
   });
 
   await expect(failing.status()).rejects.toMatchObject({
     code: "UNAUTHENTICATED",
     message: "Credential broker authentication failed",
   });
+  expect(transportCalls).toBe(0);
+
+  class TokenAuth {
+    private readonly prefix = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyXzIifQ";
+    private seq = 0;
+
+    async token() {
+      return `${this.prefix}.bound-${++this.seq}`;
+    }
+  }
+
+  const seenClassTokens: (string | null)[] = [];
+
+  const classBroker = createCredentialBroker({
+    url,
+    auth: new TokenAuth(),
+    async fetch(request) {
+      seenClassTokens.push(request.headers.get("authorization"));
+
+      return Response.json({
+        apiVersion: 2,
+        role: "issuer",
+        limits: { maxGrantTtlSeconds: 604_800 },
+      });
+    },
+  });
+
+  expect(await classBroker.status()).toMatchObject({ role: "issuer" });
+  expect(seenClassTokens).toEqual(["Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyXzIifQ.bound-1"]);
 });

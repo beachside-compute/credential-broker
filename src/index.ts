@@ -242,13 +242,46 @@ export function githubActionsOidc(options: {
   };
 }
 
+type AuthKind = "apiKey" | "token" | "githubActionsOidc";
+
+const authRejectedMessages: Readonly<Record<AuthKind, string>> = {
+  apiKey:
+    "The broker rejected the issuer key. Use BROKER_ISSUER_KEY from the deployment, not the admin key",
+  token:
+    "The broker rejected the issuer token. Check that it is valid for this broker and has not expired",
+  githubActionsOidc:
+    "The broker rejected the GitHub Actions identity. Check the audience and the workflow policy in the broker configuration",
+};
+
+type BoundAuth = {
+  kind: AuthKind;
+  resolveToken: (signal: AbortSignal) => Promise<string>;
+};
+
+function bindAuth(auth: CredentialBrokerAuth): BoundAuth {
+  if ("apiKey" in auth) {
+    const key = auth.apiKey;
+    requireApiKey(key);
+
+    return { kind: "apiKey", resolveToken: async () => key };
+  }
+
+  if ("token" in auth) {
+    const provider = auth.token.bind(auth);
+
+    return { kind: "token", resolveToken: (signal) => provider(signal) };
+  }
+
+  const provider = auth.githubActionsOidc.bind(auth);
+
+  return { kind: "githubActionsOidc", resolveToken: (signal) => provider(signal) };
+}
+
 /** Trusted-host client. Management authentication stays in this client. */
 export function createCredentialBroker(options: CredentialBrokerOptions) {
   const base = brokerOrigin(options.url);
   const transport = options.fetch ?? defaultFetch;
-  const auth = { ...options.auth };
-
-  if ("apiKey" in auth) requireApiKey(auth.apiKey);
+  const { kind: authKind, resolveToken } = bindAuth(options.auth);
 
   function operationName(path: string, method: string): string {
     if (path === "/v1/status") return "status";
@@ -269,12 +302,7 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
     let token: string;
 
     try {
-      token =
-        "apiKey" in auth
-          ? auth.apiKey
-          : "token" in auth
-            ? await waitForSignal(signal, () => auth.token(signal))
-            : await waitForSignal(signal, () => auth.githubActionsOidc(signal));
+      token = await waitForSignal(signal, () => resolveToken(signal));
     } catch {
       if (signal.aborted)
         throw new CredentialBrokerError("WAIT_ABORTED", "Credential authentication was cancelled");
@@ -331,14 +359,7 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
 
     if (response.status === 401) {
       void response.body?.cancel().catch(() => undefined);
-      throw new CredentialBrokerError(
-        "UNAUTHENTICATED",
-        "apiKey" in auth
-          ? "The broker rejected the issuer key. Use BROKER_ISSUER_KEY from the deployment, not the admin key"
-          : "token" in auth
-            ? "The broker rejected the issuer token. Check that it is valid for this broker and has not expired"
-            : "The broker rejected the GitHub Actions identity. Check the audience and the workflow policy in the broker configuration",
-      );
+      throw new CredentialBrokerError("UNAUTHENTICATED", authRejectedMessages[authKind]);
     }
 
     if (response.status === 404) {

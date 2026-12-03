@@ -317,12 +317,19 @@ test("runs status and issuer grant commands with a bearer issuerToken provider",
   try {
     const out: string[] = [];
     const err: string[] = [];
+    const requestedOrigins: string[] = [];
+    const expectedOrigin = `http://127.0.0.1:${server.port}`;
 
     const io = {
-      env: { BEACHSIDE_BROKER_URL: `http://127.0.0.1:${server.port}` },
+      env: { BEACHSIDE_BROKER_URL: expectedOrigin },
       stdout: (text: string) => out.push(text),
       stderr: (text: string) => err.push(text),
-      issuerToken: async () => jwt,
+      tokenValue: jwt,
+      async issuerToken(_signal: AbortSignal, origin: string) {
+        requestedOrigins.push(origin);
+
+        return this.tokenValue;
+      },
     };
 
     expect(await runBrokerCli(["status"], io)).toBe(0);
@@ -331,6 +338,7 @@ test("runs status and issuer grant commands with a bearer issuerToken provider",
     expect(await runBrokerCli(["grant", "issue", "openrouter", "--token"], io)).toBe(0);
     expect(await runBrokerCli(["grant", "renew", grantId, "--ttl", "1h"], io)).toBe(0);
     expect(await runBrokerCli(["grant", "revoke", grantId], io)).toBe(0);
+    expect(requestedOrigins).toEqual(Array(5).fill(expectedOrigin));
     expect(seen).toEqual([
       { method: "GET", path: "/v1/status", auth: `Bearer ${jwt}` },
       { method: "GET", path: "/v1/grants", auth: `Bearer ${jwt}` },
@@ -339,7 +347,19 @@ test("runs status and issuer grant commands with a bearer issuerToken provider",
       { method: "DELETE", path: `/v1/grants/${grantId}`, auth: `Bearer ${jwt}` },
     ]);
 
-    // Admin commands still require BEACHSIDE_BROKER_ADMIN_KEY.
+    expect(
+      await runBrokerCli(["status"], {
+        ...io,
+        env: { ...io.env, BEACHSIDE_BROKER_ADMIN_KEY: "a".repeat(40) },
+      }),
+    ).toBe(0);
+    expect(seen.at(-1)).toEqual({ method: "GET", path: "/v1/status", auth: `Bearer ${jwt}` });
+
+    const beforeRedirect = requestedOrigins.length;
+    expect(await runBrokerCli(["status", "--url", "https://other.example.com"], io)).toBe(2);
+    expect(err.at(-1)).toContain("--url cannot redirect an issuer token");
+    expect(requestedOrigins.length).toBe(beforeRedirect);
+
     expect(await runBrokerCli(["grant", "list", "--all"], io)).toBe(2);
     expect(err.at(-1)).toContain("admin key");
   } finally {

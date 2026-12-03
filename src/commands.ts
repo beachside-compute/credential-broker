@@ -44,8 +44,13 @@ export interface CliIo {
   readonly prefix?: string;
   /** Asks for a key no setting supplies, when a person is at the terminal. */
   readonly promptKey?: (role: "admin" | "issuer") => Promise<string | undefined>;
-  /** Supplies a short-lived issuer bearer token instead of an API key. */
-  readonly issuerToken?: (signal: AbortSignal) => Promise<string>;
+  /**
+   * Supplies a short-lived issuer bearer token instead of an API key. Receives the resolved broker
+   * origin so the provider can verify the destination before returning a token. When set, takes
+   * precedence over `BEACHSIDE_BROKER_ISSUER_KEY` for issuer commands and over
+   * `BEACHSIDE_BROKER_ADMIN_KEY` for `status`.
+   */
+  readonly issuerToken?: (signal: AbortSignal, origin: string) => Promise<string>;
 }
 
 /** Exit codes shared with the `beachside` CLI. */
@@ -767,6 +772,17 @@ export async function runBrokerCli(args: readonly string[], io: CliIo): Promise<
       );
 
     const base = brokerOrigin(url);
+    const boundIssuerToken = io.issuerToken?.bind(io);
+
+    if (
+      boundIssuerToken &&
+      values.url !== undefined &&
+      io.env.BEACHSIDE_BROKER_URL &&
+      brokerOrigin(io.env.BEACHSIDE_BROKER_URL).origin !== base.origin
+    )
+      return usageError(
+        "--url cannot redirect an issuer token to a different origin than BEACHSIDE_BROKER_URL",
+      );
 
     const print = <Data extends object>(data: Data, text: string) =>
       io.stdout(json ? JSON.stringify(data) : text);
@@ -792,7 +808,9 @@ export async function runBrokerCli(args: readonly string[], io: CliIo): Promise<
     const issuer = async () =>
       createCredentialBroker({
         url: base.origin,
-        auth: io.issuerToken ? { token: io.issuerToken } : { apiKey: await roleKey("issuer") },
+        auth: boundIssuerToken
+          ? { token: (signal) => boundIssuerToken(signal, base.origin) }
+          : { apiKey: await roleKey("issuer") },
       });
 
     switch (key) {
@@ -800,8 +818,8 @@ export async function runBrokerCli(args: readonly string[], io: CliIo): Promise<
         noPositionals(operands);
 
         const client =
-          (io.issuerToken || io.env.BEACHSIDE_BROKER_ISSUER_KEY) &&
-          !io.env.BEACHSIDE_BROKER_ADMIN_KEY
+          boundIssuerToken ||
+          (io.env.BEACHSIDE_BROKER_ISSUER_KEY && !io.env.BEACHSIDE_BROKER_ADMIN_KEY)
             ? await issuer()
             : await adminKey();
 
