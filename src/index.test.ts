@@ -219,6 +219,7 @@ test("cancellation bounds a fetch or OIDC provider that ignores its signal", asy
 
   const brokers = [
     createCredentialBroker({ url, auth: { apiKey: key }, fetch: never }),
+    createCredentialBroker({ url, auth: { token: never } }),
     createCredentialBroker({ url, auth: { githubActionsOidc: never } }),
   ];
 
@@ -701,4 +702,110 @@ test("revokes a refused sandbox grant even when the caller's signal is already a
     broker.sandbox({ github: "router" }).acquire(controller.signal),
   ).rejects.toBeDefined();
   expect(calls).toEqual(["POST", "DELETE"]);
+});
+
+test("supports a per-request bearer token provider for trusted-issuer JWTs", async () => {
+  let calls = 0;
+
+  const broker = createCredentialBroker({
+    url,
+    auth: {
+      async token() {
+        return `eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEifQ.sig-${++calls}`;
+      },
+    },
+    async fetch(request) {
+      expect(request.headers.get("authorization")).toBe(
+        `Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEifQ.sig-${calls}`,
+      );
+
+      if (request.method === "POST") return grantResponse(["gpt"]);
+
+      if (request.method === "DELETE") return new Response(null, { status: 204 });
+
+      return Response.json({
+        apiVersion: 2,
+        role: "issuer",
+        limits: { maxGrantTtlSeconds: 604_800 },
+      });
+    },
+  });
+
+  expect(await broker.status()).toMatchObject({ role: "issuer" });
+  const grant = await broker.issue({ integrations: ["gpt"] });
+  await broker.revoke(grant.id);
+  expect(calls).toBe(3);
+
+  const rejected = createCredentialBroker({
+    url,
+    auth: { token: async () => "eyJhbGciOiJFUzI1NiJ9.payload.sig" },
+    async fetch() {
+      return new Response(null, { status: 401 });
+    },
+  });
+
+  await expect(rejected.status()).rejects.toMatchObject({
+    code: "UNAUTHENTICATED",
+    message: expect.stringContaining("rejected the issuer token"),
+  });
+
+  const malformed = createCredentialBroker({
+    url,
+    auth: { token: async () => "not a bearer token" },
+  });
+
+  await expect(malformed.status()).rejects.toMatchObject({
+    code: "INVALID_ARGUMENT",
+    message: "Invalid broker authentication",
+  });
+
+  let transportCalls = 0;
+
+  const failing = createCredentialBroker({
+    url,
+    auth: {
+      async token() {
+        throw new Error(key);
+      },
+    },
+    async fetch() {
+      transportCalls++;
+
+      return new Response(null, { status: 200 });
+    },
+  });
+
+  await expect(failing.status()).rejects.toMatchObject({
+    code: "UNAUTHENTICATED",
+    message: "Credential broker authentication failed",
+  });
+  expect(transportCalls).toBe(0);
+
+  class TokenAuth {
+    private readonly prefix = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyXzIifQ";
+    private seq = 0;
+
+    async token() {
+      return `${this.prefix}.bound-${++this.seq}`;
+    }
+  }
+
+  const seenClassTokens: (string | null)[] = [];
+
+  const classBroker = createCredentialBroker({
+    url,
+    auth: new TokenAuth(),
+    async fetch(request) {
+      seenClassTokens.push(request.headers.get("authorization"));
+
+      return Response.json({
+        apiVersion: 2,
+        role: "issuer",
+        limits: { maxGrantTtlSeconds: 604_800 },
+      });
+    },
+  });
+
+  expect(await classBroker.status()).toMatchObject({ role: "issuer" });
+  expect(seenClassTokens).toEqual(["Bearer eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyXzIifQ.bound-1"]);
 });

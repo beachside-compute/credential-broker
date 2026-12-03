@@ -257,3 +257,112 @@ test("adds a workflow by repository and file, looking up GitHub's numeric IDs", 
     await server.stop(true);
   }
 });
+
+test("runs status and issuer grant commands with a bearer issuerToken provider", async () => {
+  const seen: { method: string; path: string; auth: string | null }[] = [];
+  const jwt = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ1c2VyXzEifQ.signature";
+  const grantId = "685daa5a-0771-4ef8-9e41-3a5a913e7a04";
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const { pathname } = new URL(request.url);
+      seen.push({
+        method: request.method,
+        path: pathname,
+        auth: request.headers.get("authorization"),
+      });
+
+      if (pathname === "/v1/status")
+        return Response.json({
+          apiVersion: 2,
+          role: "issuer",
+          limits: { maxGrantTtlSeconds: 604_800 },
+        });
+
+      if (pathname === "/v1/grants" && request.method === "GET")
+        return Response.json({ grants: [] });
+
+      if (pathname === "/v1/grants" && request.method === "POST")
+        return Response.json(
+          {
+            id: grantId,
+            token: `bsg_${"a".repeat(64)}`,
+            expiresAt: "2030-01-01T00:00:00.000Z",
+            integrations: ["openrouter"],
+            kinds: { openrouter: "openrouter" },
+          },
+          { status: 201 },
+        );
+
+      if (pathname === `/v1/grants/${grantId}/renew`)
+        return Response.json({
+          id: grantId,
+          integrations: ["openrouter"],
+          label: null,
+          createdAt: null,
+          expiresAt: "2030-01-02T00:00:00.000Z",
+          requests: 0,
+          lastUsedAt: null,
+        });
+
+      if (pathname === `/v1/grants/${grantId}` && request.method === "DELETE")
+        return new Response(null, { status: 204 });
+
+      return new Response(null, { status: 404 });
+    },
+  });
+
+  try {
+    const out: string[] = [];
+    const err: string[] = [];
+    const requestedOrigins: string[] = [];
+    const expectedOrigin = `http://127.0.0.1:${server.port}`;
+
+    const io = {
+      env: { BEACHSIDE_BROKER_URL: expectedOrigin },
+      stdout: (text: string) => out.push(text),
+      stderr: (text: string) => err.push(text),
+      tokenValue: jwt,
+      async issuerToken(_signal: AbortSignal, origin: string) {
+        requestedOrigins.push(origin);
+
+        return this.tokenValue;
+      },
+    };
+
+    expect(await runBrokerCli(["status"], io)).toBe(0);
+    expect(out.at(-1)).toContain("key       issuer");
+    expect(await runBrokerCli(["grant", "list"], io)).toBe(0);
+    expect(await runBrokerCli(["grant", "issue", "openrouter", "--token"], io)).toBe(0);
+    expect(await runBrokerCli(["grant", "renew", grantId, "--ttl", "1h"], io)).toBe(0);
+    expect(await runBrokerCli(["grant", "revoke", grantId], io)).toBe(0);
+    expect(requestedOrigins).toEqual(Array(5).fill(expectedOrigin));
+    expect(seen).toEqual([
+      { method: "GET", path: "/v1/status", auth: `Bearer ${jwt}` },
+      { method: "GET", path: "/v1/grants", auth: `Bearer ${jwt}` },
+      { method: "POST", path: "/v1/grants", auth: `Bearer ${jwt}` },
+      { method: "POST", path: `/v1/grants/${grantId}/renew`, auth: `Bearer ${jwt}` },
+      { method: "DELETE", path: `/v1/grants/${grantId}`, auth: `Bearer ${jwt}` },
+    ]);
+
+    expect(
+      await runBrokerCli(["status"], {
+        ...io,
+        env: { ...io.env, BEACHSIDE_BROKER_ADMIN_KEY: "a".repeat(40) },
+      }),
+    ).toBe(0);
+    expect(seen.at(-1)).toEqual({ method: "GET", path: "/v1/status", auth: `Bearer ${jwt}` });
+
+    const beforeRedirect = requestedOrigins.length;
+    expect(await runBrokerCli(["status", "--url", "https://other.example.com"], io)).toBe(2);
+    expect(err.at(-1)).toContain("--url cannot redirect an issuer token");
+    expect(requestedOrigins.length).toBe(beforeRedirect);
+
+    expect(await runBrokerCli(["grant", "list", "--all"], io)).toBe(2);
+    expect(err.at(-1)).toContain("admin key");
+  } finally {
+    await server.stop(true);
+  }
+});
