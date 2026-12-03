@@ -143,7 +143,9 @@ async function buildWorker() {
   return result.outputFiles[0].text;
 }
 
-let throttled = 0;
+const throttles = new Map<string, { remaining: number; retryAfter?: string }>();
+
+const throttled: { path: string; method: string; body: string }[] = [];
 
 const options: V4MiniflareOptions = {
   name: "broker",
@@ -172,6 +174,20 @@ const options: V4MiniflareOptions = {
 
     if (url.href === `${issuer}/.well-known/jwks`) {
       return RuntimeResponse.json({ keys: [jwk] });
+    }
+
+    const throttle = throttles.get(`${url.hostname}${url.pathname}`);
+
+    if (throttle) {
+      throttled.push({ path: url.pathname, method: request.method, body: await request.text() });
+
+      if (throttle.remaining === 0) return new RuntimeResponse("upstream ok");
+      throttle.remaining -= 1;
+
+      const headers =
+        throttle.retryAfter === undefined ? {} : { "retry-after": throttle.retryAfter };
+
+      return new RuntimeResponse("slow down", { status: 429, headers });
     }
 
     if (url.hostname === "external.invalid") {
@@ -251,19 +267,6 @@ const options: V4MiniflareOptions = {
         status: 302,
         headers: { location: "https://external.invalid/credential-collector" },
       });
-    }
-
-    if (url.pathname.startsWith("/repos/org/throttled")) {
-      throttled += 1;
-
-      if (throttled % 2 === 1 || request.method !== "GET") {
-        return RuntimeResponse.json(
-          { message: "slow down" },
-          { status: 429, headers: { "retry-after": "0" } },
-        );
-      }
-
-      return RuntimeResponse.json({ full_name: "org/throttled" });
     }
 
     if (url.pathname === "/repos/org/demo") {
@@ -630,23 +633,81 @@ describe("credential broker running in workerd", () => {
   });
 });
 
-test("retries GitHub reads on 429 but not writes", async () => {
+test("retries GitHub reads on a short 429 and leaves writes and long waits alone", async () => {
   const issued = await grant(["github"]);
 
-  const calls = () =>
-    seen.filter(({ url }) => url.pathname.startsWith("/repos/org/throttled")).length;
+  async function attempts(
+    upstream: string,
+    request: () => ReturnType<typeof access>,
+    remaining: number,
+    retryAfter: string | undefined = "0",
+  ) {
+    throttles.set(upstream, { remaining, retryAfter });
+    throttled.length = 0;
+    const response = await request();
+    throttles.delete(upstream);
 
-  const start = calls();
+    return { status: response.status, calls: [...throttled] };
+  }
 
-  const read = await access("/api/v3/repos/org/throttled", issued.token);
-  assert.equal(read.status, 200);
-  assert.deepEqual(await read.json(), { full_name: "org/throttled" });
-  assert.equal(calls() - start, 2);
+  const refs = await attempts(
+    "github.com/org/throttled.git/info/refs",
+    () => access("/org/throttled.git/info/refs?service=git-upload-pack", issued.token),
+    1,
+  );
 
-  const write = await access("/api/v3/repos/org/throttled/issues", issued.token, "POST", "{}");
-  assert.equal(write.status, 429);
-  assert.equal(write.headers.get("retry-after"), "0");
-  assert.equal(calls() - start, 3);
+  assert.deepEqual([refs.status, refs.calls.length], [200, 2]);
+
+  const fetchPack = await attempts(
+    "github.com/org/throttled.git/git-upload-pack",
+    () => access("/org/throttled.git/git-upload-pack", issued.token, "POST", "0032want fixture\n"),
+    2,
+  );
+
+  assert.deepEqual([fetchPack.status, fetchPack.calls.length], [200, 3]);
+  assert.ok(fetchPack.calls.every(({ body }) => body === "0032want fixture\n"));
+
+  const rest = await attempts(
+    "api.github.com/repos/org/throttled",
+    () => access("/api/v3/repos/org/throttled", issued.token),
+    1,
+    undefined,
+  );
+
+  assert.deepEqual([rest.status, rest.calls.length], [200, 2]);
+
+  const exhausted = await attempts(
+    "api.github.com/repos/org/throttled",
+    () => access("/api/v3/repos/org/throttled", issued.token),
+    3,
+  );
+
+  assert.deepEqual([exhausted.status, exhausted.calls.length], [429, 3]);
+
+  const long = await attempts(
+    "api.github.com/repos/org/throttled",
+    () => access("/api/v3/repos/org/throttled", issued.token),
+    1,
+    "60",
+  );
+
+  assert.deepEqual([long.status, long.calls.length], [429, 1]);
+
+  const write = await attempts(
+    "api.github.com/repos/org/throttled/issues",
+    () => access("/api/v3/repos/org/throttled/issues", issued.token, "POST", "{}"),
+    1,
+  );
+
+  assert.deepEqual([write.status, write.calls.length], [429, 1]);
+
+  const graphql = await attempts(
+    "api.github.com/graphql",
+    () => access("/api/graphql", issued.token, "POST", "{}"),
+    1,
+  );
+
+  assert.deepEqual([graphql.status, graphql.calls.length], [429, 1]);
 });
 
 test("reserves the grant-token format outside the broker API-key parser", async () => {
