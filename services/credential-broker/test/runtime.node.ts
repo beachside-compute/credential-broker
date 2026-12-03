@@ -632,8 +632,10 @@ describe("credential broker running in workerd", () => {
 
 test("retries GitHub reads on 429 but not writes", async () => {
   const issued = await grant(["github"]);
+
   const calls = () =>
     seen.filter(({ url }) => url.pathname.startsWith("/repos/org/throttled")).length;
+
   const start = calls();
 
   const read = await access("/api/v3/repos/org/throttled", issued.token);
