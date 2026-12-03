@@ -72,6 +72,7 @@ export type { BrokerEndpoint, BrokerEndpointHeader } from "./endpoint.js";
 
 export type CredentialBrokerAuth =
   | { apiKey: string }
+  | { token: (signal: AbortSignal) => Promise<string> }
   | { githubActionsOidc: (signal: AbortSignal) => Promise<string> };
 
 export interface CredentialBrokerOptions {
@@ -271,7 +272,9 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
       token =
         "apiKey" in auth
           ? auth.apiKey
-          : await waitForSignal(signal, () => auth.githubActionsOidc(signal));
+          : "token" in auth
+            ? await waitForSignal(signal, () => auth.token(signal))
+            : await waitForSignal(signal, () => auth.githubActionsOidc(signal));
     } catch {
       if (signal.aborted)
         throw new CredentialBrokerError("WAIT_ABORTED", "Credential authentication was cancelled");
@@ -332,7 +335,9 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
         "UNAUTHENTICATED",
         "apiKey" in auth
           ? "The broker rejected the issuer key. Use BROKER_ISSUER_KEY from the deployment, not the admin key"
-          : "The broker rejected the GitHub Actions identity. Check the audience and the workflow policy in the broker configuration",
+          : "token" in auth
+            ? "The broker rejected the issuer token. Check that it is valid for this broker and has not expired"
+            : "The broker rejected the GitHub Actions identity. Check the audience and the workflow policy in the broker configuration",
       );
     }
 

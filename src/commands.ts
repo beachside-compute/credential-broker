@@ -44,6 +44,8 @@ export interface CliIo {
   readonly prefix?: string;
   /** Asks for a key no setting supplies, when a person is at the terminal. */
   readonly promptKey?: (role: "admin" | "issuer") => Promise<string | undefined>;
+  /** Supplies a short-lived issuer bearer token instead of an API key. */
+  readonly issuerToken?: (signal: AbortSignal) => Promise<string>;
 }
 
 /** Exit codes shared with the `beachside` CLI. */
@@ -788,14 +790,18 @@ export async function runBrokerCli(args: readonly string[], io: CliIo): Promise<
       createCredentialBrokerAdmin({ url: base.origin, apiKey: await roleKey("admin") });
 
     const issuer = async () =>
-      createCredentialBroker({ url: base.origin, auth: { apiKey: await roleKey("issuer") } });
+      createCredentialBroker({
+        url: base.origin,
+        auth: io.issuerToken ? { token: io.issuerToken } : { apiKey: await roleKey("issuer") },
+      });
 
     switch (key) {
       case "status": {
         noPositionals(operands);
 
         const client =
-          io.env.BEACHSIDE_BROKER_ISSUER_KEY && !io.env.BEACHSIDE_BROKER_ADMIN_KEY
+          (io.issuerToken || io.env.BEACHSIDE_BROKER_ISSUER_KEY) &&
+          !io.env.BEACHSIDE_BROKER_ADMIN_KEY
             ? await issuer()
             : await adminKey();
 
