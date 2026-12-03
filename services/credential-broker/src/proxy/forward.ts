@@ -71,14 +71,27 @@ export async function upstream(
     integration.authorize(headers, credential.value, target.type);
   }
 
-  // No retries. In particular, a transport error says nothing about whether a write landed.
-  const response = await fetch(target.url, {
-    method: request.method,
-    headers,
-    body: request.body,
-    redirect: "manual",
-    signal: request.signal,
-  });
+  const retryable = githubRetryable(target, request);
+  const body = retryable && request.body ? await request.arrayBuffer() : request.body;
+
+  let response: Response;
+
+  // Only reads are retried, and only on GitHub's 429. A transport error says nothing about whether a write landed.
+  for (let attempt = 1; ; attempt++) {
+    response = await fetch(target.url, {
+      method: request.method,
+      headers,
+      body,
+      redirect: "manual",
+      signal: request.signal,
+    });
+
+    const delay = retryable && response.status === 429 ? retryDelay(response, attempt) : undefined;
+
+    if (delay === undefined) break;
+    await response.body?.cancel();
+    await scheduler.wait(delay, { signal: request.signal });
+  }
 
   const responseHeaders =
     "values" in credential
@@ -137,6 +150,37 @@ export async function upstream(
     headers: responseHeaders,
     encodeBody: "manual",
   });
+}
+
+const githubRetries = 2;
+
+const githubRetryMaxMs = 5_000;
+
+// GitHub sometimes answers 429 to one Cloudflare egress address while others still succeed.
+function githubRetryable(target: Route, request: Request): boolean {
+  if (target.type !== "git" && target.type !== "api") return false;
+
+  if (request.method === "GET" || request.method === "HEAD") return true;
+
+  return (
+    target.type === "git" &&
+    request.method === "POST" &&
+    target.url.pathname.endsWith("/git-upload-pack")
+  );
+}
+
+function retryDelay(response: Response, attempt: number): number | undefined {
+  if (attempt > githubRetries) return undefined;
+
+  const header = response.headers.get("retry-after");
+
+  if (header === null) return 250 * 2 ** attempt;
+  const seconds = Number(header);
+
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds * 1000 > githubRetryMaxMs)
+    return undefined;
+
+  return seconds * 1000;
 }
 
 function connectionHeaders(headers: Headers): ReadonlySet<string> {
