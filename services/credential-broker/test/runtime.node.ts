@@ -143,6 +143,8 @@ async function buildWorker() {
   return result.outputFiles[0].text;
 }
 
+let throttled = 0;
+
 const options: V4MiniflareOptions = {
   name: "broker",
   modules: true,
@@ -249,6 +251,19 @@ const options: V4MiniflareOptions = {
         status: 302,
         headers: { location: "https://external.invalid/credential-collector" },
       });
+    }
+
+    if (url.pathname.startsWith("/repos/org/throttled")) {
+      throttled += 1;
+
+      if (throttled % 2 === 1 || request.method !== "GET") {
+        return RuntimeResponse.json(
+          { message: "slow down" },
+          { status: 429, headers: { "retry-after": "0" } },
+        );
+      }
+
+      return RuntimeResponse.json({ full_name: "org/throttled" });
     }
 
     if (url.pathname === "/repos/org/demo") {
@@ -613,6 +628,23 @@ describe("credential broker running in workerd", () => {
       [["PATCH", "/repos/org/demo/issues/99"]],
     );
   });
+});
+
+test("retries GitHub reads on 429 but not writes", async () => {
+  const issued = await grant(["github"]);
+  const calls = () =>
+    seen.filter(({ url }) => url.pathname.startsWith("/repos/org/throttled")).length;
+  const start = calls();
+
+  const read = await access("/api/v3/repos/org/throttled", issued.token);
+  assert.equal(read.status, 200);
+  assert.deepEqual(await read.json(), { full_name: "org/throttled" });
+  assert.equal(calls() - start, 2);
+
+  const write = await access("/api/v3/repos/org/throttled/issues", issued.token, "POST", "{}");
+  assert.equal(write.status, 429);
+  assert.equal(write.headers.get("retry-after"), "0");
+  assert.equal(calls() - start, 3);
 });
 
 test("reserves the grant-token format outside the broker API-key parser", async () => {
