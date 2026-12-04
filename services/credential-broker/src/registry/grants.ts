@@ -228,6 +228,17 @@ export interface Revocation {
   trip: Trip | undefined;
 }
 
+/** Revoke any active grant, whoever issued it. Canaries are not grants and stay. */
+export function revokeAny(store: RegistryStore, id: string): boolean {
+  return Boolean(
+    store.db
+      .delete(grants)
+      .where(and(eq(grants.id, id), gt(grants.expiresAt, Date.now())))
+      .returning({ id: grants.id })
+      .get(),
+  );
+}
+
 export function grantScope(store: RegistryStore, principal: Principal) {
   const owner = eq(grants.owner, principal.owner);
 

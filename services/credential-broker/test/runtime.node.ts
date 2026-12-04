@@ -2369,6 +2369,11 @@ test("explains refused issuance, lists and renews grants, and reports status by 
   await broker.revoke(granted.id);
   await assert.rejects(broker.renew(granted.id, 60), { code: "NOT_FOUND" });
 
+  const other = await broker.issue({ integrations: ["openai"], ttlSeconds: 60 });
+  await adminClient.grants.revoke(other.id);
+  assert.equal((await access("/gateway/openai/v1/models", other.token)).status, 401);
+  await assert.rejects(adminClient.grants.revoke(other.id), { code: "NOT_FOUND" });
+
   const sandbox = await broker
     .sandbox({ endpoints: [{ integration: "openai", baseURLEnv: "BASE", apiKeyEnv: "KEY" }] })
     .acquire(AbortSignal.timeout(5_000));

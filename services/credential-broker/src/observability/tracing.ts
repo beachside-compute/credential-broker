@@ -36,6 +36,7 @@ export type AdminOperation =
   | "admin.issuer_permissions.read"
   | "admin.issuer_permissions.update"
   | "admin.grant.list"
+  | "admin.grant.revoke"
   | "admin.config.read"
   | "admin.config.update";
 

@@ -35,6 +35,7 @@ import {
 } from "./canaries.js";
 import {
   brokerStatus,
+  grantId as grantIdFormat,
   grantListing,
   type BrokerGrantSummary,
   type BrokerStatus,
@@ -93,6 +94,16 @@ const secretBinding = /^CREDENTIAL_[A-Z][A-Z0-9_]{0,79}$/;
 const secretValue = /^[\x21-\x7e]{1,4096}$/;
 
 const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+function grantId(id: string) {
+  if (typeof id !== "string" || !grantIdFormat.test(id))
+    throw new CredentialBrokerError(
+      "INVALID_ARGUMENT",
+      "Grant IDs are UUIDs, as `grant list` shows them",
+    );
+
+  return id;
+}
 
 function requireId(id: string) {
   if (typeof id !== "string" || !integrationName.test(id))
@@ -451,6 +462,18 @@ export function createCredentialBrokerAdmin(options: CredentialBrokerAdminOption
       /** Every active grant on the broker, with its issuing authority. */
       async list(call: BrokerRequestOptions = {}): Promise<BrokerGrantSummary[]> {
         return json("/v1/admin/grants", "GET", 200, call, (reply) => grantListing(reply, true));
+      },
+      /** Revoke any grant, whoever issued it. */
+      async revoke(id: string, call: BrokerRequestOptions = {}) {
+        await request(
+          `/v1/admin/grants/${grantId(id)}`,
+          "DELETE",
+          204,
+          call,
+          undefined,
+          async () => {},
+          id,
+        );
       },
     },
     alerts: {
@@ -851,6 +874,9 @@ const adminMessages = {
   alert_destination_not_found: (id) =>
     `Alert destination ${id} was not found. List them with \`${hint("alert list")}\``,
   alert_destination_limit: () => "The broker already holds its limit of 5 alert destinations",
+  grant_not_found: (id) =>
+    `Grant ${id} was not found. It may have expired or been revoked. List them with \`${hint("grant list --all")}\``,
+  invalid_grant_id: () => "Grant IDs are UUIDs, as `grant list` shows them",
   canary_not_found: (id) => `Canary ${id} was not found. List them with \`${hint("canary list")}\``,
   canary_limit: () => "The broker already holds its limit of 100 canaries",
   invalid_canary_request: () => "The broker rejected the canary request",
