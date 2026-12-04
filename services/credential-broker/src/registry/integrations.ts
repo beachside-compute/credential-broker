@@ -64,6 +64,7 @@ export function rotateCredential(
   store: RegistryStore,
   revision: IntegrationRevision,
   credential: CredentialReference,
+  keyHint: string | null,
 ): IntegrationMetadata | undefined {
   assertCurrentEncryptionKey(store, credential);
 
@@ -73,6 +74,7 @@ export function rotateCredential(
       updatedAt: Date.now(),
       credential,
       credentialVersion: revision.credentialVersion + 1,
+      keyHint,
     })
     .where(
       and(

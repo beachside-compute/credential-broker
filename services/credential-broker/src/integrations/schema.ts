@@ -11,6 +11,7 @@ export const integrations = sqliteTable("integrations", {
   enabled: integer({ mode: "boolean" }).notNull(),
   credential: text({ mode: "json" }).$type<CredentialReference>().notNull(),
   credentialVersion: integer("credential_version").notNull(),
+  keyHint: text("key_hint"),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });

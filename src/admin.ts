@@ -72,6 +72,8 @@ export interface BrokerIntegration {
   readonly endpoint?: BrokerEndpoint;
   readonly credentialSource: BrokerIntegrationCredential["source"];
   readonly credentialVersion: number;
+  /** A masked API key such as `sk-or-…91ab`, for keys stored or rotated since brokers keep one. */
+  readonly keyHint?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -222,6 +224,7 @@ function integrationMetadata(reply: unknown, expectedId?: string): BrokerIntegra
     createdAt,
     updatedAt,
     ...(endpoint && { endpoint }),
+    ...("keyHint" in reply && typeof reply.keyHint === "string" && { keyHint: reply.keyHint }),
     ...("issuable" in reply && typeof reply.issuable === "boolean" && { issuable: reply.issuable }),
   };
 }

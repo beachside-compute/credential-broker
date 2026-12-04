@@ -156,8 +156,12 @@ export class GrantRegistry extends DurableObject<Env> {
     return integrationStore.credentialRevision(this.store, id);
   }
 
-  rotateCredential(revision: IntegrationRevision, credential: CredentialReference) {
-    return integrationStore.rotateCredential(this.store, revision, credential);
+  rotateCredential(
+    revision: IntegrationRevision,
+    credential: CredentialReference,
+    keyHint: string | null,
+  ) {
+    return integrationStore.rotateCredential(this.store, revision, credential, keyHint);
   }
 
   setIntegrationEnabled(id: string, enabled: boolean) {

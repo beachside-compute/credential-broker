@@ -1,0 +1,1 @@
+ALTER TABLE `integrations` ADD `key_hint` text;

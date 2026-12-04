@@ -33,6 +33,7 @@ import {
   sealCredential,
 } from "../src/credentials/sources/encrypted-store";
 import type { CredentialInput } from "../src/credentials/source";
+import { keyHint } from "../src/integrations/key-hint";
 import type { IntegrationKind } from "../src/integrations/types";
 import { workerSecretSource } from "../src/credentials/sources/worker-secret";
 import { tokenHash } from "../src/grants/tokens";
@@ -1357,7 +1358,7 @@ test(
       });
 
       assert.deepEqual(await storage.exec("SELECT COUNT(*) AS count FROM __drizzle_migrations"), [
-        { count: 10 },
+        { count: 11 },
       ]);
 
       const path = "/gateway/openai/v1/models";
@@ -1900,7 +1901,7 @@ test("stores only sealed material, keeps rotation scope, and revokes on disable 
   const item = `/integrations/${id}`;
   const path = `/gateway/${id}/v1/models`;
   const initial = "managed-credential-first-canary";
-  const replacement = "managed-credential-rotated-canary";
+  const replacement = "managed-credential-rotated-probe";
 
   const url = "https://broker.test";
   const adminClient = createCredentialBrokerAdmin({ url, apiKey: adminKey, fetch: relayRequest });
@@ -1912,6 +1913,7 @@ test("stores only sealed material, keeps rotation scope, and revokes on disable 
     enabled: z.boolean(),
     credentialSource: z.literal("encrypted-store"),
     credentialVersion: z.number(),
+    keyHint: z.string(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
   });
@@ -1962,6 +1964,7 @@ test("stores only sealed material, keeps rotation scope, and revokes on disable 
 
     const initialStored = await readSealed(id);
     assert.equal(created.credentialVersion, 1);
+    assert.equal(created.keyHint, "managed-…nary");
     assert.ok(!initialStored.credential.includes(initial));
     const sealed = envelope.parse(JSON.parse(initialStored.credential));
     assert.equal(sealed.keyVersion, "first");
@@ -1976,6 +1979,7 @@ test("stores only sealed material, keeps rotation scope, and revokes on disable 
     const catalog = await admin("/integrations");
     assert.equal(catalog.status, 200);
     const catalogJson = await catalog.text();
+    assert.ok(catalogJson.includes('"keyHint":"managed-…nary"'));
 
     for (const value of [
       initial,
@@ -1999,7 +2003,10 @@ test("stores only sealed material, keeps rotation scope, and revokes on disable 
     await proxy(first.token, initial);
     assert.equal((await access(`/gateway/${other}/v1/models`, first.token)).status, 403);
 
-    assert.equal((await rotate(replacement)).credentialVersion, 2);
+    const rotatedMeta = await rotate(replacement);
+    assert.equal(rotatedMeta.credentialVersion, 2);
+    assert.equal(rotatedMeta.keyHint, "managed-…robe");
+    assert.equal((await adminClient.integrations.get(id)).keyHint, "managed-…robe");
     await proxy(first.token, replacement);
     assert.equal((await rotate(replacement)).credentialVersion, 3);
     const rotatedStored = await readSealed(id);
@@ -2137,6 +2144,15 @@ test("AES-GCM rejects tampering and binds identity, credential version and key v
       }),
     /Invalid broker encryption keyring configuration/,
   );
+});
+
+test("key hints keep a dashed prefix from the first eight characters and the last four", () => {
+  assert.equal(keyHint("sk-or-v1-0123456789abcdef91ab"), "sk-or-…91ab");
+  assert.equal(keyHint("sk-ant-api03-abcdefgh4f2c"), "sk-ant-…4f2c");
+  assert.equal(keyHint("abcdefg-ijklmnop"), "abcdefg-…mnop");
+  assert.equal(keyHint("abcdefgh-ijklmnop"), "…mnop");
+  assert.equal(keyHint("0123456789abcdef"), "…cdef");
+  assert.equal(keyHint("0123456789abcde"), null);
 });
 
 test("client and Worker agree on control-key format boundaries", () => {
