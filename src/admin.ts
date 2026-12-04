@@ -35,6 +35,7 @@ import {
 } from "./canaries.js";
 import {
   brokerStatus,
+  grantId as grantIdFormat,
   grantListing,
   type BrokerGrantSummary,
   type BrokerStatus,
@@ -93,8 +94,6 @@ const secretBinding = /^CREDENTIAL_[A-Z][A-Z0-9_]{0,79}$/;
 const secretValue = /^[\x21-\x7e]{1,4096}$/;
 
 const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-
-const grantIdFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function grantId(id: string) {
   if (typeof id !== "string" || !grantIdFormat.test(id))
