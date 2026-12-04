@@ -203,14 +203,30 @@ export function revoke(
   id: string,
   principal: Principal,
   request: TripRequest,
-): Trip | undefined {
+): Revocation {
   const revoked = store.db
     .delete(grants)
     .where(and(eq(grants.id, id), grantScope(store, principal)))
-    .returning({ id: grants.id })
+    .returning()
     .get();
 
-  return revoked ? undefined : tripCanary(store, { id }, request);
+  if (!revoked) return { revoked: undefined, trip: tripCanary(store, { id }, request) };
+
+  const names = new Map(
+    store.db
+      .select({ identity: integrations.identity, id: integrations.id })
+      .from(integrations)
+      .where(inArray(integrations.identity, revoked.permissions))
+      .all()
+      .map(({ identity, id: name }) => [identity, name]),
+  );
+
+  return { revoked: summary(revoked, names), trip: undefined };
+}
+
+export interface Revocation {
+  revoked: GrantSummary | undefined;
+  trip: Trip | undefined;
 }
 
 export function grantScope(store: RegistryStore, principal: Principal) {

@@ -10,6 +10,7 @@ import { defaultTenant } from "../tenants/identity";
 import { isBrokerHost } from "../tenants/hosts";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
 import { failure } from "../proxy/forward";
+import { reportAudit } from "../tenants/audit";
 import {
   alertEvent,
   deliver,
@@ -45,7 +46,24 @@ export function alertOnTrip<E extends Worker>(
   tenant: Tenant,
   trip: Trip | undefined,
 ): void {
-  if (!trip?.deliveries.length) return;
+  if (!trip) return;
+
+  const { event } = trip;
+
+  reportAudit(context, tenant, {
+    action: "canary.tripped",
+    owner: null,
+    target: event.canary_id ?? "",
+    detail: {
+      label: event.canary_label ?? null,
+      route: event.request_route ?? null,
+      ip: event.request_ip || null,
+      country: event.request_country || null,
+      network: event.request_as_org || null,
+    },
+  });
+
+  if (!trip.deliveries.length) return;
 
   const host = new URL(context.req.url).host;
   const hosted = tenant.id !== defaultTenant;

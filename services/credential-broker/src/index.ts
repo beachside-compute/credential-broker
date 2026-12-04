@@ -1,3 +1,4 @@
+import type { GrantSummary } from "./registry/shared";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -9,6 +10,7 @@ import type { UpstreamCredential } from "./credentials/resolve";
 import { failure, upstream, withCompletion } from "./proxy/forward";
 import { GrantRegistry, leaseTtlMs } from "./grants/registry";
 import { grantView } from "./grants/view";
+import { reportAudit } from "./tenants/audit";
 import { route, sandboxToken, upstreamRoute } from "./proxy/routes";
 import { privateJson, privateNoContent, readJson } from "./http";
 import type { Worker } from "./http";
@@ -66,6 +68,14 @@ async function traced(
   } finally {
     finishSpan(span, status);
   }
+}
+
+function grantDetail(grant: GrantSummary) {
+  return {
+    label: grant.label,
+    integrations: grant.integrations.join(","),
+    expiresAt: new Date(grant.expiresAt).toISOString(),
+  };
 }
 
 const app = new Hono<Worker>();
@@ -164,6 +174,17 @@ app.post("/v1/grants", async (context) => {
     }
 
     status = 201;
+
+    reportAudit(context, tenant, {
+      action: "grant.issued",
+      owner: principal.owner,
+      target: id,
+      detail: {
+        label: label ?? null,
+        integrations: integrations.join(","),
+        expiresAt: new Date(expiresAt).toISOString(),
+      },
+    });
 
     return privateJson(
       {
@@ -275,6 +296,13 @@ app.post("/v1/grants/:id/renew", async (context) => {
 
     if (result.status === "limit") return failure(429, "grant_limit");
 
+    reportAudit(context, tenant, {
+      action: "grant.renewed",
+      owner: principal.owner,
+      target: id,
+      detail: grantDetail(result.grant),
+    });
+
     return privateJson(grantView(result.grant, false));
   });
 });
@@ -315,11 +343,21 @@ app.delete("/v1/grants/:id", async (context) => {
       return failure(status, "invalid_grant_id");
     }
 
-    alertOnTrip(
-      context,
-      tenant,
-      await tenant.store.revoke(id, principal, tripRequest(context.req.raw, "revoke")),
+    const { revoked, trip } = await tenant.store.revoke(
+      id,
+      principal,
+      tripRequest(context.req.raw, "revoke"),
     );
+
+    alertOnTrip(context, tenant, trip);
+
+    if (revoked)
+      reportAudit(context, tenant, {
+        action: "grant.revoked",
+        owner: principal.owner,
+        target: id,
+        detail: grantDetail(revoked),
+      });
     status = 204;
 
     return privateNoContent();
