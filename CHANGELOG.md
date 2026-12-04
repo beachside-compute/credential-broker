@@ -1,5 +1,12 @@
 # @beachside/credential-client
 
+## 0.9.0
+
+### Minor Changes
+
+- 59e363d: Administrators can revoke any grant, whoever issued it: `DELETE /v1/admin/grants/:id` and `admin.grants.revoke(id)`.
+- 67a0301: Admin integration responses include `keyHint`, a masked API key such as `sk-or-…91ab`, for encrypted-store keys of at least 16 characters added or rotated from this release. Custom endpoints, Worker secrets and GitHub App credentials have none.
+
 ## 0.8.0
 
 ### Minor Changes
