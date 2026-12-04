@@ -179,6 +179,8 @@ A pinned entry accepts only its configured org's `tenant` claim on the built-in 
 
 A hosted control plane that runs as a Worker in the broker's own Cloudflare account can't be reached from the broker by public fetch. Set `"keysFromService": true` on its entry and bind its RPC entrypoint as `ISSUER_KEYS`; the broker then calls `jwks({ issuer })` on that binding instead of fetching `jwksUri`, and caches the answer for a minute.
 
+A hosted broker can also report each tenant's grant issues, renewals and revocations, and every canary trip, to the control plane's audit log: bind its RPC entrypoint as `AUDIT_EVENTS`, and the broker calls `record({ tenant, events })` after each response. Without the binding, and for the default tenant, nothing is reported.
+
 Sign tokens with ES256 and include `iss`, `aud` as a string, `sub`, `iat`, `exp`, `tenant`, and `role`. The broker rejects expired tokens and tokens issued more than 600 seconds ago. Subjects must be 1–128 printable ASCII characters. Use a stable, distinct subject per agent so it can list, renew, and revoke its own grants. Each issuer has its own subject namespace. The optional integration scope also applies to listing, renewal, and revocation. An issuer token may include an `integrations` array to narrow its permissions further. Present the JWT as an `Authorization: Bearer` credential to the matching admin or issuance API. The admin config endpoint reports applicable issuers and roles.
 
 ## Manage integrations

@@ -3,6 +3,7 @@ import type { GitHubAppBindings } from "./credentials/sources/github-app";
 import type { WorkerSecretBindings } from "./credentials/sources/worker-secret";
 import type { TrustedIssuerBindings } from "./auth/trusted-issuer";
 import type { TraceExportBindings } from "./observability/otlp";
+import type { AuditBindings } from "./tenants/audit";
 
 import type { Tenant, TenantBindings } from "./tenants/tenant";
 
@@ -13,7 +14,8 @@ export interface Env
     TenantBindings,
     EncryptionBindings,
     GitHubAppBindings,
-    TrustedIssuerBindings {
+    TrustedIssuerBindings,
+    AuditBindings {
   /** Present only when the deployment sets BROKER_EMAIL_FROM. */
   EMAIL?: SendEmail;
   BROKER_EMAIL_FROM?: string;

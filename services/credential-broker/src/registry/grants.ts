@@ -163,16 +163,10 @@ export async function renew(
 
   await scheduleCleanup(store, expiresAt);
 
-  const names = new Map(
-    store.db
-      .select({ identity: integrations.identity, id: integrations.id })
-      .from(integrations)
-      .where(inArray(integrations.identity, renewed.permissions))
-      .all()
-      .map(({ identity, id: name }) => [identity, name]),
-  );
-
-  return { status: "renewed", grant: summary(renewed, names) };
+  return {
+    status: "renewed",
+    grant: summary(renewed, integrationNames(store, renewed.permissions)),
+  };
 }
 
 /** Counts for the admin status view. */
@@ -203,14 +197,35 @@ export function revoke(
   id: string,
   principal: Principal,
   request: TripRequest,
-): Trip | undefined {
+): Revocation {
   const revoked = store.db
     .delete(grants)
     .where(and(eq(grants.id, id), grantScope(store, principal)))
-    .returning({ id: grants.id })
+    .returning()
     .get();
 
-  return revoked ? undefined : tripCanary(store, { id }, request);
+  if (!revoked) return { revoked: undefined, trip: tripCanary(store, { id }, request) };
+
+  return {
+    revoked: summary(revoked, integrationNames(store, revoked.permissions)),
+    trip: undefined,
+  };
+}
+
+function integrationNames(store: RegistryStore, permissions: string[]): Map<string, string> {
+  return new Map(
+    store.db
+      .select({ identity: integrations.identity, id: integrations.id })
+      .from(integrations)
+      .where(inArray(integrations.identity, permissions))
+      .all()
+      .map(({ identity, id: name }) => [identity, name]),
+  );
+}
+
+export interface Revocation {
+  revoked: GrantSummary | undefined;
+  trip: Trip | undefined;
 }
 
 /** Revoke any active grant, whoever issued it. Canaries are not grants and stay. */

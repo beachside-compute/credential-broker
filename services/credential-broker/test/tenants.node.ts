@@ -119,6 +119,7 @@ function options(
     unsafeInspectDurableObjects: true,
     serviceBindings: {
       ISSUER_KEYS: { name: "issuer-keys", entrypoint: "IssuerKeys" },
+      AUDIT_EVENTS: { name: "audit-events", entrypoint: "AuditEvents" },
       ...(githubApp && { GITHUB_APP_TOKENS: { name: "tokens", entrypoint: "Tokens" } }),
     },
     durableObjects: {
@@ -171,6 +172,7 @@ function options(
     serviceBindings: {
       CONTROL: { name: "broker", entrypoint: "PlatformControl" },
       ISSUER_KEYS: { name: "issuer-keys", entrypoint: "IssuerKeys" },
+      AUDIT_EVENTS: { name: "audit-events", entrypoint: "AuditEvents" },
     },
   };
 
@@ -213,7 +215,25 @@ function options(
     compatibilityDate: "2026-09-25",
   };
 
-  const workers = [broker, client, issuerKeys, ...(githubApp ? [tokens] : [])];
+  // Stands in for the control plane's audit log.
+  const auditEvents: V4WorkerOptions = {
+    name: "audit-events",
+    modules: true,
+    script: `import { WorkerEntrypoint } from "cloudflare:workers";
+      const received = [];
+      export class AuditEvents extends WorkerEntrypoint {
+        record({ tenant, events }) {
+          for (const event of events) received.push({ tenant, ...event });
+        }
+        received() {
+          return received;
+        }
+      }
+      export default { fetch: () => new Response(null, { status: 404 }) };`,
+    compatibilityDate: "2026-09-25",
+  };
+
+  const workers = [broker, client, issuerKeys, auditEvents, ...(githubApp ? [tokens] : [])];
 
   return {
     alerts,
@@ -1029,6 +1049,81 @@ test("trusted issuers act on one hosted subdomain and own only their subject's g
     await runtime.dispose();
   }
 });
+
+test("hosted grant and canary events reach the control plane's audit log", async () => {
+  const { runtime, call, provision, seed, issue } = fixture(true, true, policyEntry);
+
+  const reported = z.array(
+    z.object({
+      tenant: z.string(),
+      action: z.string(),
+      owner: z.string().nullable(),
+      target: z.string(),
+      detail: z.object({ label: z.string().nullable(), integrations: z.string().optional() }),
+    }),
+  );
+
+  const received = async () =>
+    reported.parse(
+      await (
+        await runtime.getBindings<{ AUDIT_EVENTS: { received(): Promise<object[]> } }>(
+          "platform-client",
+        )
+      ).AUDIT_EVENTS.received(),
+    );
+
+  try {
+    const tenant = await provision(tenantA);
+    await seed(a, tenant.adminKey, "model", "audit-model-fixture");
+    const issuerToken = await signed({ subject: "user:ada" });
+    const record = grantToken.parse(await (await issue(a, issuerToken)).json());
+    const grantPath = `/v1/grants/${record.id}`;
+
+    assert.equal(
+      (await call(a, grantPath + "/renew", issuerToken, "POST", { ttlSeconds: 60 })).status,
+      200,
+    );
+    // Someone else's revoke changes nothing and records nothing.
+    assert.equal((await call(a, grantPath, await signed({ subject: "x" }), "DELETE")).status, 204);
+    assert.equal((await call(a, grantPath, issuerToken, "DELETE")).status, 204);
+
+    const canary = grantToken.parse(
+      await (
+        await call(a, "/v1/admin/canaries", tenant.adminKey, "POST", {
+          integrations: ["model"],
+          label: "ci-bait",
+        })
+      ).json(),
+    );
+
+    await error(await call(a, gatewayPath, canary.token, "POST"), 401, "grant_invalid");
+
+    for (let attempt = 0; (await received()).length < 4 && attempt < 40; attempt++) await delay(20);
+
+    const events = await received();
+    const owner = `trusted:${await sha256(trustedIssuer)}:user:ada`;
+
+    assert.deepEqual(
+      events.map(({ tenant: id, action, owner: by, target }) => [id, action, by, target]),
+      [
+        [tenantA, "grant.issued", owner, record.id],
+        [tenantA, "grant.renewed", owner, record.id],
+        [tenantA, "grant.revoked", owner, record.id],
+        [tenantA, "canary.tripped", null, canary.id],
+      ],
+    );
+    assert.equal(events[0]?.detail.integrations, "model");
+    assert.equal(events[3]?.detail.label, "ci-bait");
+  } finally {
+    await runtime.dispose();
+  }
+});
+
+async function sha256(text: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+
+  return Buffer.from(digest).toString("hex");
+}
 
 test("a pinned issuer works on the default hostname without a directory", async () => {
   const entry: TrustedIssuer = { ...policyEntry, roles: ["issuer"], tenant: tenantA };
