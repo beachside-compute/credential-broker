@@ -351,7 +351,8 @@ app.delete("/v1/grants/:id", async (context) => {
 
     alertOnTrip(context, tenant, trip);
 
-    if (revoked)
+    // An expired grant still waiting for cleanup gave no access, so removing it is not a revocation.
+    if (revoked && revoked.expiresAt > Date.now())
       reportAudit(context, tenant, {
         action: "grant.revoked",
         owner: principal.owner,
