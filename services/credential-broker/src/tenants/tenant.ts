@@ -74,7 +74,7 @@ async function trustedRole(
   const audience =
     id === defaultTenant ? new URL(url).origin : `https://${brokerHosts(env).domain}`;
 
-  return trustedPrincipal(token, applicableIssuers(env, id), id, role, audience);
+  return trustedPrincipal(token, applicableIssuers(env, id), id, role, audience, env);
 }
 
 function hostedTenant(env: Env, id: string): Tenant {

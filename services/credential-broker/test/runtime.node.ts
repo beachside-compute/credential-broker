@@ -365,7 +365,12 @@ async function grant(integrations: string[], authority = apiKey, ttlSeconds = 60
 function access(path: string, token: string, method = "GET", body?: string) {
   return runtime.dispatchFetch(`https://broker.test${path}`, {
     method,
-    headers: { authorization: `Bearer ${token}` },
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body !== undefined && {
+        "content-length": String(new TextEncoder().encode(body).length),
+      }),
+    },
     body,
     redirect: "manual",
   });
@@ -666,6 +671,27 @@ test("retries GitHub reads on a short 429 and leaves writes and long waits alone
 
   assert.deepEqual([fetchPack.status, fetchPack.calls.length], [200, 3]);
   assert.ok(fetchPack.calls.every(({ body }) => body === "0032want fixture\n"));
+
+  // A body without a declared size streams once: holding it for a retry could exhaust memory.
+  const streamed = await attempts(
+    "github.com/org/throttled.git/git-upload-pack",
+    () =>
+      runtime.dispatchFetch("https://broker.test/org/throttled.git/git-upload-pack", {
+        method: "POST",
+        headers: { authorization: `Bearer ${issued.token}` },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("0032want fixture\n"));
+            controller.close();
+          },
+        }),
+        duplex: "half",
+        redirect: "manual",
+      }),
+    1,
+  );
+
+  assert.deepEqual([streamed.status, streamed.calls.length], [429, 1]);
 
   const rest = await attempts(
     "api.github.com/repos/org/throttled",

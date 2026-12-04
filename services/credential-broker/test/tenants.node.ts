@@ -70,6 +70,14 @@ const trusted = await generateKeyPair("ES256");
 
 const trustedJwk = { ...(await exportJWK(trusted.publicKey)), kid: "trusted-fixture" };
 
+const rotated = await generateKeyPair("ES256");
+
+const rotatedJwk = { ...(await exportJWK(rotated.publicKey)), kid: "rotated-fixture" };
+
+const boundIssuer = "https://control.example.net";
+
+const boundJWKS = `${boundIssuer}/.well-known/jwks.json`;
+
 const policyEntry = {
   issuer: trustedIssuer,
   jwksUri: trustedJWKS,
@@ -101,6 +109,7 @@ function options(
   tenantQuota?: TenantQuota,
 ) {
   const alerts: string[] = [];
+  const keyFetches: string[] = [];
 
   const broker: V4WorkerOptions = {
     name: "broker",
@@ -108,9 +117,10 @@ function options(
     script: worker.outputFiles[0].text,
     compatibilityDate: "2026-09-25",
     unsafeInspectDurableObjects: true,
-    ...(githubApp && {
-      serviceBindings: { GITHUB_APP_TOKENS: { name: "tokens", entrypoint: "Tokens" } },
-    }),
+    serviceBindings: {
+      ISSUER_KEYS: { name: "issuer-keys", entrypoint: "IssuerKeys" },
+      ...(githubApp && { GITHUB_APP_TOKENS: { name: "tokens", entrypoint: "Tokens" } }),
+    },
     durableObjects: {
       ...(registry && { REGISTRY: { className: "GrantRegistry", useSQLite: true } }),
       ...(enabled && { DIRECTORY: { className: "TenantDirectory", useSQLite: true } }),
@@ -134,7 +144,11 @@ function options(
       if (url.href === `${oidcIssuer}/.well-known/jwks`)
         return RuntimeResponse.json({ keys: [githubJwk] });
 
-      if (url.href === trustedJWKS) return RuntimeResponse.json({ keys: [trustedJwk] });
+      if (url.href === trustedJWKS) {
+        keyFetches.push(url.href);
+
+        return RuntimeResponse.json({ keys: [trustedJwk] });
+      }
 
       if (url.hostname === "api.openai.com" || url.hostname === "github.com")
         return RuntimeResponse.json({ auth: request.headers.get("authorization") });
@@ -156,6 +170,7 @@ function options(
     compatibilityDate: "2026-09-25",
     serviceBindings: {
       CONTROL: { name: "broker", entrypoint: "PlatformControl" },
+      ISSUER_KEYS: { name: "issuer-keys", entrypoint: "IssuerKeys" },
     },
   };
 
@@ -176,10 +191,33 @@ function options(
     compatibilityDate: "2026-09-25",
   };
 
-  const workers = [broker, client, ...(githubApp ? [tokens] : [])];
+  // Stands in for a control plane in the broker's own account, reachable only by service binding.
+  const issuerKeys: V4WorkerOptions = {
+    name: "issuer-keys",
+    modules: true,
+    script: `import { WorkerEntrypoint } from "cloudflare:workers";
+      let served = 0;
+      export class IssuerKeys extends WorkerEntrypoint {
+        jwks({ issuer }) {
+          if (issuer !== ${JSON.stringify(boundIssuer)}) throw new Error("unknown_issuer");
+          // The control plane rotates a key in after its first answer.
+          return served++ === 0
+            ? { keys: [${JSON.stringify(trustedJwk)}] }
+            : { keys: [${JSON.stringify(trustedJwk)}, ${JSON.stringify(rotatedJwk)}] };
+        }
+        served() {
+          return served;
+        }
+      }
+      export default { fetch: () => new Response(null, { status: 404 }) };`,
+    compatibilityDate: "2026-09-25",
+  };
+
+  const workers = [broker, client, issuerKeys, ...(githubApp ? [tokens] : [])];
 
   return {
     alerts,
+    keyFetches,
     worker: convertV4MiniflareOptions({ unsafeInspectDurableObjects: true, workers }),
   };
 }
@@ -192,7 +230,7 @@ function fixture(
   githubApp = false,
   tenantQuota?: TenantQuota,
 ) {
-  const { worker, alerts } = options(
+  const { worker, alerts, keyFetches } = options(
     enabled,
     "v1",
     registry,
@@ -264,7 +302,7 @@ function fixture(
   const storage = (id: string) =>
     runtime.unsafeGetDurableObjectStorage("broker", "GrantRegistry", { name: `tenant/${id}` });
 
-  return { runtime, alerts, call, control, provision, seed, issue, storage };
+  return { runtime, alerts, keyFetches, call, control, provision, seed, issue, storage };
 }
 
 type Fixture = ReturnType<typeof fixture>;
@@ -810,6 +848,81 @@ async function signed({
     .setExpirationTime(expiration)
     .sign(algorithm === "ES256" ? trusted.privateKey : github.privateKey);
 }
+
+test("trusted issuers can serve their keys over the ISSUER_KEYS binding", async () => {
+  const entry: TrustedIssuer = {
+    ...policyEntry,
+    issuer: boundIssuer,
+    jwksUri: boundJWKS,
+    keysFromService: true,
+  };
+
+  const status = z.object({ role: z.enum(["admin", "issuer"]) });
+
+  {
+    const { runtime, call, provision } = fixture(true, true, entry);
+
+    try {
+      await provision(tenantA);
+      const adminToken = await signed({ role: "admin", issuer: boundIssuer });
+
+      assert.equal(
+        status.parse(await (await call(a, "/v1/status", adminToken)).json()).role,
+        "admin",
+      );
+
+      // A key rotated in after the broker cached the set verifies once the refetch gap passes.
+      const rotatedToken = await new SignJWT({ role: "admin", tenant: tenantA })
+        .setProtectedHeader({ alg: "ES256", kid: "rotated-fixture" })
+        .setIssuer(boundIssuer)
+        .setAudience(trustedAudience)
+        .setSubject("agent-1")
+        .setIssuedAt()
+        .setExpirationTime("5m")
+        .sign(rotated.privateKey);
+
+      const served = async () =>
+        (
+          await runtime.getBindings<{ ISSUER_KEYS: { served(): Promise<number> } }>(
+            "platform-client",
+          )
+        ).ISSUER_KEYS.served();
+
+      const rotatedStatuses = async () =>
+        Promise.all(
+          Array.from({ length: 3 }, async () => (await call(a, "/v1/status", rotatedToken)).status),
+        );
+
+      // Within the cooldown, misses don't ask the service again.
+      assert.deepEqual(await rotatedStatuses(), [401, 401, 401]);
+      assert.equal(await served(), 1);
+
+      // After it, concurrent misses share one call, which brings in the rotated key.
+      await new Promise((resolve) => setTimeout(resolve, 5_100));
+      assert.deepEqual(await rotatedStatuses(), [200, 200, 200]);
+      assert.equal(await served(), 2);
+    } finally {
+      await runtime.dispose();
+    }
+  }
+
+  // Keys the service won't serve refuse the token rather than falling back to a public fetch.
+  const { runtime, call, provision, keyFetches } = fixture(true, true, {
+    ...entry,
+    issuer: trustedIssuer,
+    jwksUri: trustedJWKS,
+  });
+
+  try {
+    await provision(tenantA);
+    const adminToken = await signed({ role: "admin" });
+
+    assert.equal((await call(a, "/v1/status", adminToken)).status, 401);
+    assert.deepEqual(keyFetches, []);
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 test("trusted issuers act on one hosted subdomain and own only their subject's grants", async () => {
   const { runtime, call, control, provision, seed, issue } = fixture(true, true, policyEntry);
