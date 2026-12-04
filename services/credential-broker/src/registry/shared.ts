@@ -141,6 +141,7 @@ export function metadata(integration: StoredIntegration): IntegrationMetadata {
     createdAt: new Date(createdAt).toISOString(),
     updatedAt: new Date(updatedAt).toISOString(),
     ...(integration.endpoint && { endpoint: integration.endpoint }),
+    ...(integration.keyHint && { keyHint: integration.keyHint }),
   };
 }
 

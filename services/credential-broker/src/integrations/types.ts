@@ -25,15 +25,17 @@ export interface StoredIntegration extends IntegrationRevision {
   endpoint: BrokerEndpoint | null;
   enabled: boolean;
   credential: CredentialReference;
+  keyHint: string | null;
   createdAt: number;
   updatedAt: number;
 }
 
 export interface IntegrationMetadata extends Omit<
   StoredIntegration,
-  "identity" | "credential" | "createdAt" | "updatedAt" | "endpoint"
+  "identity" | "credential" | "createdAt" | "updatedAt" | "endpoint" | "keyHint"
 > {
   endpoint?: BrokerEndpoint;
+  keyHint?: string;
   credentialSource: CredentialReference["source"];
   createdAt: string;
   updatedAt: string;

@@ -23,6 +23,7 @@ import { grantView } from "../grants/view";
 import { grantIdPattern } from "../grants/tokens";
 import { finishSpan, parseTraceparent, startSpan } from "../observability/tracing";
 import type { AdminOperation } from "../observability/tracing";
+import { keyHint } from "./key-hint";
 import { integrationKind, maxIntegrations } from "./types";
 import { canaryAdminRoutes, tripRoleKey } from "../canaries/admin";
 import { workflowAdminRoutes } from "../workflows/admin";
@@ -200,9 +201,15 @@ adminRoutes.post("/integrations", traceAdmin("admin.integration.create"), async 
 
   if (!credential) return failure(503, "credential_unavailable");
 
+  const hint =
+    input.data.kind !== "http" && input.data.credential.source === "encrypted-store"
+      ? keyHint(input.data.credential.value)
+      : null;
+
   const result = await context.get("tenant").store.createIntegration({
     ...revision,
     credential,
+    keyHint: hint,
     enabled: true,
     createdAt: now,
     updatedAt: now,
@@ -279,6 +286,7 @@ adminRoutes.put(
     const next = { ...revision, credentialVersion: revision.credentialVersion + 1 };
     const keyring = context.get("keyring");
     let credential: CredentialReference | undefined;
+    let hint: string | null = null;
 
     if (revision.kind === "http") {
       const { endpoint, credential: previous } = revision;
@@ -302,6 +310,8 @@ adminRoutes.put(
     } else {
       if ("values" in input.data) return failure(400, "invalid_credential");
 
+      if (input.data.source === "encrypted-store") hint = keyHint(input.data.value);
+
       credential = await prepareCredential(
         input.data,
         next,
@@ -313,7 +323,7 @@ adminRoutes.put(
 
     if (!credential) return failure(503, "credential_unavailable");
 
-    const result = await store.rotateCredential(revision, credential);
+    const result = await store.rotateCredential(revision, credential, hint);
 
     return result ? privateJson(result) : failure(409, "integration_changed");
   },
