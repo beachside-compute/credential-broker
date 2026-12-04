@@ -1,4 +1,11 @@
-import { createLocalJWKSet, createRemoteJWKSet, customFetch, decodeJwt, jwtVerify } from "jose";
+import {
+  createLocalJWKSet,
+  createRemoteJWKSet,
+  customFetch,
+  decodeJwt,
+  errors,
+  jwtVerify,
+} from "jose";
 import type { JSONWebKeySet } from "jose";
 import { z } from "zod";
 import type { Principal } from ".";
@@ -27,26 +34,47 @@ export interface TrustedIssuerBindings {
 
 const keysets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
+type LocalKeys = ReturnType<typeof createLocalJWKSet>;
+
 const serviceKeyLifetime = 60_000;
 
-const serviceKeys = new Map<
-  string,
-  { expires: number; keys: ReturnType<typeof createLocalJWKSet> }
->();
+// A key the cached set lacks may be newly rotated in; ask again, but at most this often.
+const serviceKeyRefetchGap = 5_000;
 
-// Keys from the control plane's RPC binding; a public fetch to it from this account fails.
-async function serviceIssuerKeys(entry: TrustedIssuer, service: IssuerKeyService | undefined) {
-  if (!service) throw new Error("Trusted issuer keys need the ISSUER_KEYS binding");
+const serviceKeys = new Map<string, { fetched: number; keys: LocalKeys }>();
 
-  const cached = serviceKeys.get(entry.issuer);
-
-  if (cached && cached.expires > Date.now()) return cached.keys;
-
+async function loadServiceKeys(entry: TrustedIssuer, service: IssuerKeyService) {
   const keys = createLocalJWKSet(await service.jwks({ issuer: entry.issuer }));
 
-  serviceKeys.set(entry.issuer, { expires: Date.now() + serviceKeyLifetime, keys });
+  serviceKeys.set(entry.issuer, { fetched: Date.now(), keys });
 
   return keys;
+}
+
+// Keys from the control plane's RPC binding; a public fetch to it from this account fails.
+function serviceIssuerKeys(entry: TrustedIssuer, service: IssuerKeyService | undefined) {
+  return async (...input: Parameters<LocalKeys>) => {
+    if (!service) throw new Error("Trusted issuer keys need the ISSUER_KEYS binding");
+
+    const cached = serviceKeys.get(entry.issuer);
+    const age = cached ? Date.now() - cached.fetched : Infinity;
+
+    const keys =
+      cached && age < serviceKeyLifetime ? cached.keys : await loadServiceKeys(entry, service);
+
+    try {
+      return await keys(...input);
+    } catch (error) {
+      if (
+        !(error instanceof errors.JWKSNoMatchingKey) ||
+        keys !== cached?.keys ||
+        age < serviceKeyRefetchGap
+      )
+        throw error;
+
+      return (await loadServiceKeys(entry, service))(...input);
+    }
+  };
 }
 
 function issuerKeys(entry: TrustedIssuer) {
@@ -109,9 +137,7 @@ export async function trustedPrincipal(
 
     const { payload } = await jwtVerify(
       token,
-      entry.keysFromService
-        ? await serviceIssuerKeys(entry, bindings.ISSUER_KEYS)
-        : issuerKeys(entry),
+      entry.keysFromService ? serviceIssuerKeys(entry, bindings.ISSUER_KEYS) : issuerKeys(entry),
       {
         issuer: entry.issuer,
         audience: entry.audience,
