@@ -183,10 +183,11 @@ function options(
     script: `import { WorkerEntrypoint } from "cloudflare:workers";
       let minted = 0;
       export class Tokens extends WorkerEntrypoint {
-        installationToken({ tenant, installationId }) {
+        installationToken({ tenant, installationId, repositoryIds }) {
           if (installationId === 13) throw new Error("installation_not_found");
           minted++;
-          return { token: \`ghs_\${tenant}_\${installationId}_\${minted}\`, expiresAt: new Date(Date.now() + 3600000).toISOString() };
+          const scope = repositoryIds ? \`_r\${repositoryIds.join(",")}\` : "";
+          return { token: \`ghs_\${tenant}_\${installationId}_\${minted}\${scope}\`, expiresAt: new Date(Date.now() + 3600000).toISOString() };
         }
       }
       export default { fetch: () => new Response(null, { status: 404 }) };`,
@@ -735,6 +736,33 @@ test("GitHub App installations get their tokens from the control plane, hosted o
     assert.equal(first, `x-access-token:ghs_${tenantA}_4242_1`);
     // The control plane is asked on every use, so unlinking takes effect at once.
     assert.equal(await upstream(), `x-access-token:ghs_${tenantA}_4242_2`);
+
+    // A GitHub Actions run's grant gets a token for the run's own repository only.
+    assert.equal(
+      (
+        await call(a, "/v1/admin/workflows", keysA.adminKey, "POST", {
+          audience: `beachside-broker:${tenantA}`,
+          workflow: { ...policy, integrations: ["github-app"] },
+        })
+      ).status,
+      200,
+    );
+
+    const run = grantToken.parse(
+      await (await issue(a, await jwt(`beachside-broker:${tenantA}`), "github-app")).json(),
+    );
+
+    const scoped = await call(
+      a,
+      "/org/repo.git/info/refs?service=git-upload-pack",
+      `Basic ${Buffer.from(`x-access-token:${run.token}`).toString("base64")}`,
+    );
+
+    const { auth } = z.object({ auth: z.string() }).parse(await scoped.json());
+    assert.equal(
+      Buffer.from(auth.replace(/^Basic /, ""), "base64").toString(),
+      `x-access-token:ghs_${tenantA}_4242_3_r${policy.repositoryId}`,
+    );
 
     assert.equal((await app("github-missing", 13)).status, 201);
     assert.equal(

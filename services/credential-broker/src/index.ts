@@ -466,7 +466,9 @@ app.all("*", async (context) => {
     credential = await resolveCredential(integration, {
       workerSecrets: tenant.id === defaultTenant ? context.env : undefined,
       githubApp:
-        tenant.id !== defaultTenant && tokens ? githubAppSource(tokens, tenant.id) : undefined,
+        tenant.id !== defaultTenant && tokens
+          ? githubAppSource(tokens, tenant.id, runRepository(authorized.owner))
+          : undefined,
       keyring: () => tenant.keyring(authorized.keyState),
     });
   } catch {
@@ -495,6 +497,13 @@ app.all("*", async (context) => {
     return failure(502, "upstream_unavailable");
   }
 });
+
+// Grants that GitHub Actions runs hold are owned by `github:<repository id>:<run id>`.
+function runRepository(owner: string): number[] | undefined {
+  const id = /^github:([1-9][0-9]{0,15}):/.exec(owner)?.[1];
+
+  return id === undefined ? undefined : [Number(id)];
+}
 
 function decodedPath(path: string): string | undefined {
   try {

@@ -101,6 +101,8 @@ export type Authorization =
   | {
       status: "allowed";
       leaseId: string;
+      /** Who the grant was issued to, such as `github:<repository id>:<run id>`. */
+      owner: string;
       traceparent: string | null;
       integration: StoredIntegration;
       keyState: TenantKeyState | null;

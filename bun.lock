@@ -20,7 +20,7 @@
     },
     "services/credential-broker": {
       "name": "@beachside-internal/credential-broker",
-      "version": "0.3.0",
+      "version": "0.5.2",
       "dependencies": {
         "@opentelemetry/api": "1.9.1",
         "@opentelemetry/otlp-transformer": "0.222.0",
