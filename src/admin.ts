@@ -452,6 +452,18 @@ export function createCredentialBrokerAdmin(options: CredentialBrokerAdminOption
       async list(call: BrokerRequestOptions = {}): Promise<BrokerGrantSummary[]> {
         return json("/v1/admin/grants", "GET", 200, call, (reply) => grantListing(reply, true));
       },
+      /** Revoke any grant, whoever issued it. */
+      async revoke(id: string, call: BrokerRequestOptions = {}) {
+        await request(
+          `/v1/admin/grants/${encodeURIComponent(id)}`,
+          "DELETE",
+          204,
+          call,
+          undefined,
+          async () => {},
+          id,
+        );
+      },
     },
     alerts: {
       async list(call: BrokerRequestOptions = {}) {

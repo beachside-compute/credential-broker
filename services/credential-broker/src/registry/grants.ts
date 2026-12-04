@@ -213,6 +213,13 @@ export function revoke(
   return revoked ? undefined : tripCanary(store, { id }, request);
 }
 
+/** Revoke any active grant, whoever issued it. Canaries are not grants and stay. */
+export function revokeAny(store: RegistryStore, id: string): boolean {
+  return Boolean(
+    store.db.delete(grants).where(eq(grants.id, id)).returning({ id: grants.id }).get(),
+  );
+}
+
 export function grantScope(store: RegistryStore, principal: Principal) {
   const owner = eq(grants.owner, principal.owner);
 

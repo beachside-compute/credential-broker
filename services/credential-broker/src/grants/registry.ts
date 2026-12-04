@@ -208,6 +208,11 @@ export class GrantRegistry extends DurableObject<Env> {
     return grantStore.revoke(this.store, id, principal, request);
   }
 
+  /** Revoke any grant as an administrator. */
+  revokeAny(id: string) {
+    return grantStore.revokeAny(this.store, id);
+  }
+
   /** Record a canary's use and claim the alerts that are due. Returns nothing for other tokens. */
   tripCanary(match: CanaryMatch, request: TripRequest) {
     return canaryStore.tripCanary(this.store, match, request);

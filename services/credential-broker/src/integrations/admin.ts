@@ -20,6 +20,7 @@ import { privateJson, privateNoContent, readJson } from "../http";
 import type { Worker } from "../http";
 import { failure } from "../proxy/forward";
 import { grantView } from "../grants/view";
+import { grantIdPattern } from "../grants/tokens";
 import { finishSpan, parseTraceparent, startSpan } from "../observability/tracing";
 import type { AdminOperation } from "../observability/tracing";
 import { integrationKind, maxIntegrations } from "./types";
@@ -96,6 +97,16 @@ adminRoutes.get("/grants", traceAdmin("admin.grant.list"), async (context) => {
   const grants = await context.get("tenant").store.listGrants();
 
   return privateJson({ grants: grants.map((grant) => grantView(grant, true)) });
+});
+
+adminRoutes.delete("/grants/:id", traceAdmin("admin.grant.revoke"), async (context) => {
+  const id = context.req.param("id");
+
+  if (!grantIdPattern.test(id)) return failure(400, "invalid_grant_id");
+
+  return (await context.get("tenant").store.revokeAny(id))
+    ? privateNoContent()
+    : failure(404, "grant_not_found");
 });
 
 adminRoutes.get("/config", traceAdmin("admin.config.read"), async (context) => {
