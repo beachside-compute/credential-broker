@@ -38,17 +38,62 @@ type LocalKeys = ReturnType<typeof createLocalJWKSet>;
 
 const serviceKeyLifetime = 60_000;
 
-// A key the cached set lacks may be newly rotated in; ask again, but at most this often.
-const serviceKeyRefetchGap = 5_000;
+// The binding is asked at most this often per issuer, counted from when a request starts, so
+// concurrent misses share one call and a failing service isn't retried in a tight loop.
+const serviceKeyCooldown = 5_000;
 
-const serviceKeys = new Map<string, { fetched: number; keys: LocalKeys }>();
+// While the service can't answer, keys this old still verify; tokens live at most 10 minutes.
+const serviceKeyMaxStale = 600_000;
 
-async function loadServiceKeys(entry: TrustedIssuer, service: IssuerKeyService) {
-  const keys = createLocalJWKSet(await service.jwks({ issuer: entry.issuer }));
+interface ServiceKeyState {
+  keys?: LocalKeys;
+  fetched: number;
+  requested: number;
+  loading?: Promise<LocalKeys | undefined>;
+}
 
-  serviceKeys.set(entry.issuer, { fetched: Date.now(), keys });
+const serviceKeys = new Map<string, ServiceKeyState>();
 
-  return keys;
+function serviceKeyState(issuer: string) {
+  const existing = serviceKeys.get(issuer);
+
+  if (existing) return existing;
+
+  const created: ServiceKeyState = { fetched: 0, requested: 0 };
+
+  serviceKeys.set(issuer, created);
+
+  return created;
+}
+
+function usableKeys(state: ServiceKeyState) {
+  return state.keys && Date.now() - state.fetched < serviceKeyMaxStale ? state.keys : undefined;
+}
+
+// Starts at most one call per cooldown; otherwise answers with what is cached.
+function refreshServiceKeys(issuer: string, service: IssuerKeyService, state: ServiceKeyState) {
+  if (state.loading) return state.loading;
+
+  if (Date.now() - state.requested < serviceKeyCooldown) return Promise.resolve(usableKeys(state));
+
+  state.requested = Date.now();
+
+  state.loading = service
+    .jwks({ issuer })
+    .then(
+      (jwks) => {
+        state.keys = createLocalJWKSet(jwks);
+        state.fetched = Date.now();
+
+        return state.keys;
+      },
+      () => usableKeys(state),
+    )
+    .finally(() => {
+      state.loading = undefined;
+    });
+
+  return state.loading;
 }
 
 // Keys from the control plane's RPC binding; a public fetch to it from this account fails.
@@ -56,23 +101,26 @@ function serviceIssuerKeys(entry: TrustedIssuer, service: IssuerKeyService | und
   return async (...input: Parameters<LocalKeys>) => {
     if (!service) throw new Error("Trusted issuer keys need the ISSUER_KEYS binding");
 
-    const cached = serviceKeys.get(entry.issuer);
-    const age = cached ? Date.now() - cached.fetched : Infinity;
+    const state = serviceKeyState(entry.issuer);
 
     const keys =
-      cached && age < serviceKeyLifetime ? cached.keys : await loadServiceKeys(entry, service);
+      state.keys && Date.now() - state.fetched < serviceKeyLifetime
+        ? state.keys
+        : await refreshServiceKeys(entry.issuer, service, state);
+
+    if (!keys) throw new Error("Trusted issuer keys unavailable");
 
     try {
       return await keys(...input);
     } catch (error) {
-      if (
-        !(error instanceof errors.JWKSNoMatchingKey) ||
-        keys !== cached?.keys ||
-        age < serviceKeyRefetchGap
-      )
-        throw error;
+      // A key the cached set lacks may be newly rotated in.
+      if (!(error instanceof errors.JWKSNoMatchingKey)) throw error;
 
-      return (await loadServiceKeys(entry, service))(...input);
+      const renewed = await refreshServiceKeys(entry.issuer, service, state);
+
+      if (!renewed || renewed === keys) throw error;
+
+      return renewed(...input);
     }
   };
 }

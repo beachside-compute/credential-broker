@@ -170,6 +170,7 @@ function options(
     compatibilityDate: "2026-09-25",
     serviceBindings: {
       CONTROL: { name: "broker", entrypoint: "PlatformControl" },
+      ISSUER_KEYS: { name: "issuer-keys", entrypoint: "IssuerKeys" },
     },
   };
 
@@ -203,6 +204,9 @@ function options(
           return served++ === 0
             ? { keys: [${JSON.stringify(trustedJwk)}] }
             : { keys: [${JSON.stringify(trustedJwk)}, ${JSON.stringify(rotatedJwk)}] };
+        }
+        served() {
+          return served;
         }
       }
       export default { fetch: () => new Response(null, { status: 404 }) };`,
@@ -877,12 +881,26 @@ test("trusted issuers can serve their keys over the ISSUER_KEYS binding", async 
         .setExpirationTime("5m")
         .sign(rotated.privateKey);
 
-      assert.equal((await call(a, "/v1/status", rotatedToken)).status, 401);
+      const served = async () =>
+        (
+          await runtime.getBindings<{ ISSUER_KEYS: { served(): Promise<number> } }>(
+            "platform-client",
+          )
+        ).ISSUER_KEYS.served();
+
+      const rotatedStatuses = async () =>
+        Promise.all(
+          Array.from({ length: 3 }, async () => (await call(a, "/v1/status", rotatedToken)).status),
+        );
+
+      // Within the cooldown, misses don't ask the service again.
+      assert.deepEqual(await rotatedStatuses(), [401, 401, 401]);
+      assert.equal(await served(), 1);
+
+      // After it, concurrent misses share one call, which brings in the rotated key.
       await new Promise((resolve) => setTimeout(resolve, 5_100));
-      assert.equal(
-        status.parse(await (await call(a, "/v1/status", rotatedToken)).json()).role,
-        "admin",
-      );
+      assert.deepEqual(await rotatedStatuses(), [200, 200, 200]);
+      assert.equal(await served(), 2);
     } finally {
       await runtime.dispose();
     }
