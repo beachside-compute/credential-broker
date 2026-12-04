@@ -15,7 +15,10 @@ export interface AuditEvent {
   at: string;
 }
 
-/** The hosted control plane's RPC entrypoint that keeps each org's audit log. */
+/**
+ * The hosted control plane's RPC entrypoint that keeps each org's audit log. It takes a list so
+ * the contract allows batching later; today the broker always sends one event per call.
+ */
 export interface AuditEventService {
   record(request: { tenant: string; events: AuditEvent[] }): Promise<void>;
 }
@@ -39,9 +42,12 @@ export function reportAudit<E extends Worker>(
 
   if (!service || tenant.id === defaultTenant) return;
 
+  const events = [{ ...event, at: new Date().toISOString() }];
+
+  // Through a promise, so a synchronous throw from the binding is caught like a rejection.
   context.executionCtx.waitUntil(
-    service
-      .record({ tenant: tenant.id, events: [{ ...event, at: new Date().toISOString() }] })
+    Promise.resolve()
+      .then(() => service.record({ tenant: tenant.id, events }))
       .catch(() => {
         console.error(JSON.stringify({ event: "audit_report_failed", action: event.action }));
       }),

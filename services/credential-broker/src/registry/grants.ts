@@ -163,16 +163,10 @@ export async function renew(
 
   await scheduleCleanup(store, expiresAt);
 
-  const names = new Map(
-    store.db
-      .select({ identity: integrations.identity, id: integrations.id })
-      .from(integrations)
-      .where(inArray(integrations.identity, renewed.permissions))
-      .all()
-      .map(({ identity, id: name }) => [identity, name]),
-  );
-
-  return { status: "renewed", grant: summary(renewed, names) };
+  return {
+    status: "renewed",
+    grant: summary(renewed, integrationNames(store, renewed.permissions)),
+  };
 }
 
 /** Counts for the admin status view. */
@@ -212,16 +206,21 @@ export function revoke(
 
   if (!revoked) return { revoked: undefined, trip: tripCanary(store, { id }, request) };
 
-  const names = new Map(
+  return {
+    revoked: summary(revoked, integrationNames(store, revoked.permissions)),
+    trip: undefined,
+  };
+}
+
+function integrationNames(store: RegistryStore, permissions: string[]): Map<string, string> {
+  return new Map(
     store.db
       .select({ identity: integrations.identity, id: integrations.id })
       .from(integrations)
-      .where(inArray(integrations.identity, revoked.permissions))
+      .where(inArray(integrations.identity, permissions))
       .all()
       .map(({ identity, id: name }) => [identity, name]),
   );
-
-  return { revoked: summary(revoked, names), trip: undefined };
 }
 
 export interface Revocation {
