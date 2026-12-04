@@ -1,5 +1,14 @@
 # @beachside-internal/credential-broker
 
+## 0.6.0
+
+### Minor Changes
+
+- 59e363d: Administrators can revoke any grant, whoever issued it: `DELETE /v1/admin/grants/:id` and `admin.grants.revoke(id)`.
+- 7014e6f: A hosted broker bound to the control plane's `AUDIT_EVENTS` RPC entrypoint reports each tenant's grant issues, renewals and revocations, and every canary trip, to the org's audit log. Reports go out after the response and never change it. Self-hosted brokers and the default tenant have no binding and report nothing.
+- 67a0301: Admin integration responses include `keyHint`, a masked API key such as `sk-or-…91ab`, for encrypted-store keys of at least 16 characters added or rotated from this release. Custom endpoints, Worker secrets and GitHub App credentials have none.
+- 8e55775: Trusted issuers can serve their signing keys over an `ISSUER_KEYS` RPC binding (`keysFromService: true`), so a control plane in the broker's own Cloudflare account no longer depends on a public JWKS fetch.
+
 ## 0.5.2
 
 ### Patch Changes
