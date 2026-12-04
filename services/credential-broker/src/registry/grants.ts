@@ -84,7 +84,7 @@ export async function create(
     if (total >= (cap ?? maxActiveGrants) || owned >= maxActiveGrantsPerOwner)
       return { status: "limit" };
 
-    const { id, hash, owner, expiresAt, traceparent, label } = record;
+    const { id, hash, owner, expiresAt, traceparent, label, githubScope } = record;
     store.db
       .insert(grants)
       .values({
@@ -96,6 +96,7 @@ export async function create(
         label,
         createdAt: now,
         permissions: known.map(({ identity }) => identity),
+        githubScope: githubScope ?? null,
       })
       .run();
 

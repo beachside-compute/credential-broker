@@ -1,4 +1,5 @@
 import { endpointBaseURL, safeEndpointPath } from "../../../../src/endpoint";
+import type { GitHubAccessPreset } from "../config";
 import { bearer, grantTokenPattern } from "../grants/tokens";
 import type { ModelDefinition } from "../../../../src/integrations";
 import { brokerIntegration } from "../integrations/definitions";
@@ -15,6 +16,8 @@ const repoRead = new RegExp(
 const repoWrite = new RegExp(
   `^/${repository}/(?:issues(?:/comments/[0-9]+|/[0-9]+(?:/(?:comments|labels|assignees))?)?|pulls(?:/[0-9]+(?:/(?:comments|reviews|requested_reviewers|merge|update-branch))?)?)$`,
 );
+
+const repoMerge = new RegExp(`^/${repository}/pulls/[0-9]+/(?:merge|update-branch)$`);
 
 const gitPath = new RegExp(`^(/${repo}/${repo})/(info/refs|git-upload-pack|git-receive-pack)$`);
 
@@ -161,6 +164,33 @@ function githubAllowed(path: string, method: string): boolean {
   }
 
   return ["POST", "PUT", "PATCH", "DELETE"].includes(method) && repoWrite.test(path);
+}
+
+/** Proxy-level defense in depth for scoped GitHub grants. */
+export function githubPresetAllowed(
+  target: RequestRoute,
+  method: string,
+  preset: GitHubAccessPreset | undefined,
+): boolean {
+  if (!preset || preset === "write" || target.type === "gateway") return true;
+
+  if (target.type === "git") {
+    const isReceivePack =
+      target.url.pathname.endsWith("/git-receive-pack") ||
+      (target.url.pathname.endsWith("/info/refs") &&
+        target.url.search === "?service=git-receive-pack");
+
+    return !isReceivePack;
+  }
+
+  // GraphQL serves read queries for `gh`; GitHub enforces token permissions on mutations.
+  if (target.url.pathname === "/graphql") return true;
+
+  if (method === "GET" || method === "HEAD") return true;
+
+  if (preset === "read-only") return false;
+
+  return !repoMerge.test(target.url.pathname);
 }
 
 export function sandboxToken(request: Request, target: RequestRoute): string | undefined {

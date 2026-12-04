@@ -78,6 +78,13 @@
       "when": 1796403395009,
       "tag": "0010_key_hint",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796408294187,
+      "tag": "0011_github_grant_scope",
+      "breakpoints": true
     }
   ]
 }

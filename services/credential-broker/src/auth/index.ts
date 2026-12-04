@@ -1,4 +1,4 @@
-import type { GithubActionsPolicy } from "../config";
+import type { GithubActionsPolicy, GitHubGrantScope } from "../config";
 import { bearer } from "../grants/tokens";
 import { matchesKey } from "./api-key";
 import { githubActionsPrincipal } from "./github-oidc";
@@ -7,6 +7,7 @@ export interface Principal {
   kind: "api-key" | "github" | "trusted";
   owner: string;
   integrations?: string[];
+  githubScope?: GitHubGrantScope;
 }
 
 export async function administrator(request: Request, key: string | undefined): Promise<boolean> {

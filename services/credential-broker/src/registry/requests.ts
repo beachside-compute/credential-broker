@@ -128,7 +128,14 @@ export function authorize(
         ? readDataKeys(store, hosted.activeDataKey)
         : null;
 
-    return { status: "allowed", leaseId, traceparent: grant.traceparent, integration, keyState };
+    return {
+      status: "allowed",
+      leaseId,
+      traceparent: grant.traceparent,
+      integration,
+      keyState,
+      githubScope: grant.githubScope ?? null,
+    };
   });
 }
 

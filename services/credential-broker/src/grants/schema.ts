@@ -1,4 +1,5 @@
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import type { GitHubGrantScope } from "../config";
 
 export const grants = sqliteTable(
   "grants",
@@ -7,6 +8,7 @@ export const grants = sqliteTable(
     hash: text().notNull().unique(),
     owner: text().notNull(),
     permissions: text({ mode: "json" }).$type<string[]>().notNull(),
+    githubScope: text("github_scope", { mode: "json" }).$type<GitHubGrantScope | null>(),
     expiresAt: integer("expires_at").notNull(),
     traceparent: text(),
     createdAt: integer("created_at").notNull().default(0),

@@ -11,7 +11,7 @@ import { failure, upstream, withCompletion } from "./proxy/forward";
 import { GrantRegistry, leaseTtlMs } from "./grants/registry";
 import { grantView } from "./grants/view";
 import { reportAudit } from "./tenants/audit";
-import { route, sandboxToken, upstreamRoute } from "./proxy/routes";
+import { githubPresetAllowed, route, sandboxToken, upstreamRoute } from "./proxy/routes";
 import { privateJson, privateNoContent, readJson } from "./http";
 import type { Worker } from "./http";
 import { adminRoutes } from "./integrations/admin";
@@ -145,6 +145,7 @@ app.post("/v1/grants", async (context) => {
         hash: await tokenHash(token),
         owner: principal.owner,
         integrations,
+        githubScope: principal.githubScope,
         expiresAt,
         label,
         traceparent: grantOrigin(span, parent),
@@ -458,6 +459,12 @@ app.all("*", async (context) => {
     return failure(404, "unsupported_route");
   }
 
+  if (!githubPresetAllowed(incoming, request.method, authorized.githubScope?.preset)) {
+    complete(403, false, true);
+
+    return failure(403, "github_scope_forbidden");
+  }
+
   let credential: UpstreamCredential | undefined;
 
   try {
@@ -466,7 +473,9 @@ app.all("*", async (context) => {
     credential = await resolveCredential(integration, {
       workerSecrets: tenant.id === defaultTenant ? context.env : undefined,
       githubApp:
-        tenant.id !== defaultTenant && tokens ? githubAppSource(tokens, tenant.id) : undefined,
+        tenant.id !== defaultTenant && tokens
+          ? githubAppSource(tokens, tenant.id, authorized.githubScope)
+          : undefined,
       keyring: () => tenant.keyring(authorized.keyState),
     });
   } catch {

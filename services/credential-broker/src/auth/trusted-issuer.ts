@@ -10,7 +10,7 @@ import type { JSONWebKeySet } from "jose";
 import { z } from "zod";
 import type { Principal } from ".";
 import { tokenHash } from "../grants/tokens";
-import { integrationId } from "../config";
+import { githubGrantScope, integrationId } from "../config";
 import type { TrustedIssuer } from "../config";
 import { defaultTenant, tenantId, tenantRole } from "../tenants/identity";
 import type { TenantRole } from "../tenants/identity";
@@ -20,6 +20,7 @@ const claims = z.object({
   tenant: tenantId,
   role: tenantRole,
   integrations: z.array(integrationId).max(100).optional(),
+  githubScope: githubGrantScope.optional(),
 });
 
 /** The hosted control plane's RPC entrypoint that serves its token-signing public keys. */
@@ -209,6 +210,7 @@ export async function trustedPrincipal(
       kind: "trusted",
       owner: `trusted:${await tokenHash(entry.issuer)}:${result.data.sub}`,
       integrations: result.data.integrations,
+      ...(result.data.githubScope && { githubScope: result.data.githubScope }),
     };
   } catch {
     return;
