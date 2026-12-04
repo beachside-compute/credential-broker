@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/durable-sqlite";
+import type { GitHubGrantScope } from "../config";
 import type { EncryptedCredential } from "../credentials/source";
 import { integrations } from "../integrations/schema";
 import type {
@@ -36,6 +37,7 @@ export interface GrantRecord {
   hash: string;
   owner: string;
   integrations: string[];
+  githubScope?: GitHubGrantScope;
   expiresAt: number;
   label?: string;
   traceparent?: string;
@@ -104,6 +106,7 @@ export type Authorization =
       traceparent: string | null;
       integration: StoredIntegration;
       keyState: TenantKeyState | null;
+      githubScope: GitHubGrantScope | null;
     }
   | { status: "invalid"; trip?: Trip }
   | { status: "forbidden" | "busy" | "over_quota" };

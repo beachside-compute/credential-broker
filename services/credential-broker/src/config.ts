@@ -22,6 +22,23 @@ export const workerSecretBinding = z.templateLiteral([
 
 const id = z.string().regex(/^[1-9][0-9]{0,19}$/);
 
+export const githubAccessPresets = ["read-only", "pr-review", "write"] as const;
+
+export const githubAccessPreset = z.enum(githubAccessPresets);
+
+export type GitHubAccessPreset = z.infer<typeof githubAccessPreset>;
+
+export const githubGrantScope = z.strictObject({
+  repositoryIds: z
+    .array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER))
+    .min(1)
+    .max(100)
+    .optional(),
+  preset: githubAccessPreset.optional(),
+});
+
+export type GitHubGrantScope = z.infer<typeof githubGrantScope>;
+
 export const workflowPolicy = z
   .strictObject({
     repositoryId: id,
@@ -35,6 +52,8 @@ export const workflowPolicy = z
     jobWorkflowRef: z.string().min(1).max(512).optional(),
     event: z.enum(["push", "schedule", "workflow_dispatch", "workflow_run", "pull_request_target"]),
     integrations: z.array(integrationId).min(1).max(16),
+    githubAccess: githubAccessPreset.optional(),
+    allRepositories: z.boolean().optional(),
   })
   .superRefine((value, ctx) => {
     const prefix = `${value.repository}/.github/workflows/`;

@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 import { z } from "zod";
-import type { GithubActionsPolicy } from "../config";
+import type { GitHubAccessPreset, GithubActionsPolicy, GitHubGrantScope } from "../config";
 import type { Principal } from ".";
 
 const issuer = "https://token.actions.githubusercontent.com";
@@ -8,6 +8,14 @@ const issuer = "https://token.actions.githubusercontent.com";
 const githubKeys = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks`));
 
 const runId = z.string().regex(/^[1-9][0-9]{0,19}$/);
+
+const defaultGitHubAccess: GitHubAccessPreset = "pr-review";
+
+const presetRank: Record<GitHubAccessPreset, number> = {
+  "read-only": 0,
+  "pr-review": 1,
+  write: 2,
+};
 
 export async function githubActionsPrincipal(
   token: string,
@@ -50,10 +58,30 @@ export async function githubActionsPrincipal(
 
     if (!matching.length) return;
 
+    const allRepositories = matching.some((rule) => rule.allRepositories === true);
+    let repositoryIds: number[] | undefined;
+
+    if (!allRepositories) {
+      const repoId = Number(matching[0].repositoryId);
+
+      if (!Number.isSafeInteger(repoId) || repoId <= 0) return;
+      repositoryIds = [repoId];
+    }
+
+    const preset = matching
+      .map((rule) => rule.githubAccess ?? defaultGitHubAccess)
+      .reduce((broadest, next) => (presetRank[next] > presetRank[broadest] ? next : broadest));
+
+    const githubScope: GitHubGrantScope = {
+      ...(repositoryIds && { repositoryIds }),
+      preset,
+    };
+
     return {
       kind: "github",
       owner: `github:${matching[0].repositoryId}:${run.data}`,
       integrations: [...new Set(matching.flatMap((rule) => rule.integrations))],
+      githubScope,
     };
   } catch {
     return;

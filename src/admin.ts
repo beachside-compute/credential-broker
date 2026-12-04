@@ -669,6 +669,8 @@ export interface BrokerWorkflowInput {
   readonly jobWorkflowRef?: string;
   readonly event: (typeof workflowEvents)[number];
   readonly integrations: readonly string[];
+  readonly githubAccess?: "read-only" | "pr-review" | "write";
+  readonly allRepositories?: boolean;
 }
 
 export const workflowEvents = [
@@ -722,7 +724,7 @@ export interface BrokerRequestLimit {
   readonly configured: boolean;
 }
 
-type PolicyValue = string | readonly string[];
+type PolicyValue = string | boolean | readonly string[];
 
 /** One GitHub Actions workflow policy, as the broker's admin config reports it. */
 export type BrokerWorkflowPolicy = Readonly<Partial<Record<string, PolicyValue>>>;
@@ -733,7 +735,7 @@ function workflowPolicy(workflow: unknown): BrokerWorkflowPolicy {
 
   return Object.fromEntries(
     Object.entries(workflow).flatMap(([key, value]): [string, PolicyValue][] => {
-      if (typeof value === "string") return [[key, value]];
+      if (typeof value === "string" || typeof value === "boolean") return [[key, value]];
 
       if (Array.isArray(value) && value.every((item) => typeof item === "string"))
         return [[key, value.map(String)]];
