@@ -178,12 +178,13 @@ export function githubPresetAllowed(
     const isReceivePack =
       target.url.pathname.endsWith("/git-receive-pack") ||
       (target.url.pathname.endsWith("/info/refs") &&
-        target.url.search === "?service=git-receive-pack");
+        target.url.searchParams.get("service") === "git-receive-pack");
 
     return !isReceivePack;
   }
 
-  // GraphQL serves read queries for `gh`; GitHub enforces token permissions on mutations.
+  // GraphQL serves read queries for `gh`. GitHub enforces permissions on minted GitHub App tokens;
+  // static PAT/worker-secret integrations do not receive token-level GraphQL narrowing.
   if (target.url.pathname === "/graphql") return true;
 
   if (method === "GET" || method === "HEAD") return true;

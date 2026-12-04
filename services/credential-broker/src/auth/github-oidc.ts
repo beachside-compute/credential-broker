@@ -9,6 +9,8 @@ const githubKeys = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks`));
 
 const runId = z.string().regex(/^[1-9][0-9]{0,19}$/);
 
+const defaultGitHubAccess: GitHubAccessPreset = "pr-review";
+
 const presetRank: Record<GitHubAccessPreset, number> = {
   "read-only": 0,
   "pr-review": 1,
@@ -66,13 +68,9 @@ export async function githubActionsPrincipal(
       repositoryIds = [repoId];
     }
 
-    let preset: GitHubAccessPreset = "read-only";
-
-    for (const rule of matching) {
-      const rulePreset = rule.githubAccess ?? "pr-review";
-
-      if (presetRank[rulePreset] > presetRank[preset]) preset = rulePreset;
-    }
+    const preset = matching
+      .map((rule) => rule.githubAccess ?? defaultGitHubAccess)
+      .reduce((broadest, next) => (presetRank[next] > presetRank[broadest] ? next : broadest));
 
     const githubScope: GitHubGrantScope = {
       ...(repositoryIds && { repositoryIds }),

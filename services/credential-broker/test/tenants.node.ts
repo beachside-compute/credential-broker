@@ -1556,7 +1556,7 @@ test("a claimed canary delivery keeps the key snapshot across retirement", async
   }
 });
 
-test("scopes GitHub App tokens by repository ID and preset, and enforces proxy restrictions", async () => {
+async function setupGitHubAppTenant() {
   const entry: TrustedIssuer = {
     ...policyEntry,
     issuer: boundIssuer,
@@ -1564,63 +1564,67 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
     keysFromService: true,
   };
 
-  const { runtime, call, provision, issue } = fixture(true, true, entry, undefined, true);
+  const env = fixture(true, true, entry, undefined, true);
+  const keysA = await env.provision(tenantA);
+
+  assert.equal(
+    (
+      await env.call(a, integrationPath, keysA.adminKey, "POST", {
+        id: "github-app",
+        kind: "github",
+        credential: { source: "github-app", installationId: 4242 },
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    (await env.call(a, "/v1/admin/issuer-permissions/github-app", keysA.adminKey, "PUT")).status,
+    200,
+  );
+
+  const tokenCalls = async () =>
+    (
+      await env.runtime.getBindings<{
+        GITHUB_APP_TOKENS: {
+          calls(): Promise<
+            {
+              tenant: string;
+              installationId: number;
+              repositoryIds?: number[];
+              permissions?: Record<string, string>;
+            }[]
+          >;
+        };
+      }>("platform-client")
+    ).GITHUB_APP_TOKENS.calls();
+
+  return {
+    ...env,
+    keysA,
+    tokenCalls,
+    ghPolicy: { ...policy, integrations: ["github-app"] },
+    audience: `beachside-broker:${tenantA}`,
+  };
+}
+
+test("default workflow policy scopes GitHub App tokens to its repository with pr-review restrictions", async () => {
+  const { runtime, call, issue, keysA, tokenCalls, ghPolicy, audience } =
+    await setupGitHubAppTenant();
 
   try {
-    const keysA = await provision(tenantA);
-
     assert.equal(
-      (
-        await call(a, integrationPath, keysA.adminKey, "POST", {
-          id: "github-app",
-          kind: "github",
-          credential: { source: "github-app", installationId: 4242 },
-        })
-      ).status,
-      201,
-    );
-    assert.equal(
-      (await call(a, "/v1/admin/issuer-permissions/github-app", keysA.adminKey, "PUT")).status,
+      (await call(a, "/v1/admin/workflows", keysA.adminKey, "POST", { workflow: ghPolicy })).status,
       200,
     );
 
-    const tokenCalls = async () =>
-      (
-        await runtime.getBindings<{
-          GITHUB_APP_TOKENS: {
-            calls(): Promise<
-              {
-                tenant: string;
-                installationId: number;
-                repositoryIds?: number[];
-                permissions?: Record<string, string>;
-              }[]
-            >;
-          };
-        }>("platform-client")
-      ).GITHUB_APP_TOKENS.calls();
-
-    const ghPolicy = { ...policy, integrations: ["github-app"] };
-    const audience = `beachside-broker:${tenantA}`;
-
-    // 1. Default workflow policy (no githubAccess, no allRepositories) -> repo-scoped + pr-review.
-    assert.equal(
-      (
-        await call(a, "/v1/admin/workflows", keysA.adminKey, "POST", {
-          workflow: ghPolicy,
-        })
-      ).status,
-      200,
-    );
-
-    const prReviewGrant = grantToken.parse(
+    const grant = grantToken.parse(
       await (await issue(a, await jwt(audience), "github-app")).json(),
     );
 
-    const prReviewBasic = `Basic ${Buffer.from(`x-access-token:${prReviewGrant.token}`).toString("base64")}`;
+    const basic = `Basic ${Buffer.from(`x-access-token:${grant.token}`).toString("base64")}`;
 
     assert.equal(
-      (await call(a, "/api/v3/repos/beachside-compute/fixture", prReviewGrant.token)).status,
+      (await call(a, "/api/v3/repos/beachside-compute/fixture", grant.token)).status,
       200,
     );
     assert.equal(
@@ -1628,7 +1632,7 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
         await call(
           a,
           "/api/v3/repos/beachside-compute/fixture/issues/1/comments",
-          prReviewGrant.token,
+          grant.token,
           "POST",
           { body: "looks good" },
         )
@@ -1640,7 +1644,7 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
         await call(
           a,
           "/api/v3/repos/beachside-compute/fixture/pulls/1/reviews",
-          prReviewGrant.token,
+          grant.token,
           "POST",
           { event: "COMMENT" },
         )
@@ -1648,38 +1652,23 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
       200,
     );
     assert.equal(
-      (
-        await call(
-          a,
-          "/beachside-compute/fixture.git/info/refs?service=git-upload-pack",
-          prReviewBasic,
-        )
-      ).status,
+      (await call(a, "/beachside-compute/fixture.git/info/refs?service=git-upload-pack", basic))
+        .status,
       200,
     );
 
-    // Blocked by pr-review preset at proxy layer.
     await error(
-      await call(
-        a,
-        "/beachside-compute/fixture.git/info/refs?service=git-receive-pack",
-        prReviewBasic,
-      ),
+      await call(a, "/beachside-compute/fixture.git/info/refs?service=git-receive-pack", basic),
       403,
       "github_scope_forbidden",
     );
     await error(
-      await call(a, "/beachside-compute/fixture.git/git-receive-pack", prReviewBasic, "POST"),
+      await call(a, "/beachside-compute/fixture.git/git-receive-pack", basic, "POST"),
       403,
       "github_scope_forbidden",
     );
     await error(
-      await call(
-        a,
-        "/api/v3/repos/beachside-compute/fixture/pulls/1/merge",
-        prReviewGrant.token,
-        "PUT",
-      ),
+      await call(a, "/api/v3/repos/beachside-compute/fixture/pulls/1/merge", grant.token, "PUT"),
       403,
       "github_scope_forbidden",
     );
@@ -1687,16 +1676,16 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
       await call(
         a,
         "/api/v3/repos/beachside-compute/fixture/pulls/1/update-branch",
-        prReviewGrant.token,
+        grant.token,
         "PUT",
       ),
       403,
       "github_scope_forbidden",
     );
 
-    const callsAfterPrReview = await tokenCalls();
-    assert.equal(callsAfterPrReview.length, 4);
-    assert.deepEqual(callsAfterPrReview[0], {
+    const calls = await tokenCalls();
+    assert.equal(calls.length, 4);
+    assert.deepEqual(calls[0], {
       tenant: tenantA,
       installationId: 4242,
       repositoryIds: [100],
@@ -1707,8 +1696,16 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
         issues: "write",
       },
     });
+  } finally {
+    await runtime.dispose();
+  }
+});
 
-    // 2. Explicit read-only workflow policy blocks comments & reviews as well.
+test("read-only workflow preset requests read permissions and blocks REST writes and git push", async () => {
+  const { runtime, call, issue, keysA, tokenCalls, ghPolicy, audience } =
+    await setupGitHubAppTenant();
+
+  try {
     assert.equal(
       (
         await call(a, "/v1/admin/workflows", keysA.adminKey, "POST", {
@@ -1718,21 +1715,21 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
       200,
     );
 
-    const readOnlyGrant = grantToken.parse(
+    const grant = grantToken.parse(
       await (await issue(a, await jwt(audience), "github-app")).json(),
     );
 
-    const readOnlyBasic = `Basic ${Buffer.from(`x-access-token:${readOnlyGrant.token}`).toString("base64")}`;
+    const basic = `Basic ${Buffer.from(`x-access-token:${grant.token}`).toString("base64")}`;
 
     assert.equal(
-      (await call(a, "/api/v3/repos/beachside-compute/fixture", readOnlyGrant.token)).status,
+      (await call(a, "/api/v3/repos/beachside-compute/fixture", grant.token)).status,
       200,
     );
     await error(
       await call(
         a,
         "/api/v3/repos/beachside-compute/fixture/issues/1/comments",
-        readOnlyGrant.token,
+        grant.token,
         "POST",
         { body: "blocked" },
       ),
@@ -1740,17 +1737,12 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
       "github_scope_forbidden",
     );
     await error(
-      await call(
-        a,
-        "/beachside-compute/fixture.git/info/refs?service=git-receive-pack",
-        readOnlyBasic,
-      ),
+      await call(a, "/beachside-compute/fixture.git/info/refs?service=git-receive-pack", basic),
       403,
       "github_scope_forbidden",
     );
 
-    const callsAfterReadOnly = await tokenCalls();
-    assert.deepEqual(callsAfterReadOnly.at(-1), {
+    assert.deepEqual((await tokenCalls()).at(-1), {
       tenant: tenantA,
       installationId: 4242,
       repositoryIds: [100],
@@ -1761,8 +1753,16 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
         issues: "read",
       },
     });
+  } finally {
+    await runtime.dispose();
+  }
+});
 
-    // 3. allRepositories: true + githubAccess: "write" omits repositoryIds and allows push & merge.
+test("write workflow preset with allRepositories omits repositoryIds and allows push and merge", async () => {
+  const { runtime, call, issue, keysA, tokenCalls, ghPolicy, audience } =
+    await setupGitHubAppTenant();
+
+  try {
     assert.equal(
       (
         await call(a, "/v1/admin/workflows", keysA.adminKey, "POST", {
@@ -1772,30 +1772,23 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
       200,
     );
 
-    const writeGrant = grantToken.parse(
+    const grant = grantToken.parse(
       await (await issue(a, await jwt(audience), "github-app")).json(),
     );
 
-    const writeBasic = `Basic ${Buffer.from(`x-access-token:${writeGrant.token}`).toString("base64")}`;
+    const basic = `Basic ${Buffer.from(`x-access-token:${grant.token}`).toString("base64")}`;
 
     assert.equal(
-      (await call(a, "/beachside-compute/fixture.git/git-receive-pack", writeBasic, "POST")).status,
+      (await call(a, "/beachside-compute/fixture.git/git-receive-pack", basic, "POST")).status,
       200,
     );
     assert.equal(
-      (
-        await call(
-          a,
-          "/api/v3/repos/beachside-compute/fixture/pulls/1/merge",
-          writeGrant.token,
-          "PUT",
-        )
-      ).status,
+      (await call(a, "/api/v3/repos/beachside-compute/fixture/pulls/1/merge", grant.token, "PUT"))
+        .status,
       200,
     );
 
-    const callsAfterWrite = await tokenCalls();
-    assert.deepEqual(callsAfterWrite.at(-1), {
+    assert.deepEqual((await tokenCalls()).at(-1), {
       tenant: tenantA,
       installationId: 4242,
       repositoryIds: undefined,
@@ -1806,8 +1799,15 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
         issues: "write",
       },
     });
+  } finally {
+    await runtime.dispose();
+  }
+});
 
-    // 4. Trusted-issuer JWT with githubScope carries repositoryIds and preset through to the grant.
+test("trusted-issuer JWT githubScope carries repositoryIds and preset into grants", async () => {
+  const { runtime, call, issue, tokenCalls } = await setupGitHubAppTenant();
+
+  try {
     const trustedJwt = await signed({
       role: "issuer",
       issuer: boundIssuer,
@@ -1815,17 +1815,17 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
       githubScope: { repositoryIds: [777], preset: "read-only" },
     });
 
-    const trustedGrant = grantToken.parse(await (await issue(a, trustedJwt, "github-app")).json());
+    const grant = grantToken.parse(await (await issue(a, trustedJwt, "github-app")).json());
 
     assert.equal(
-      (await call(a, "/api/v3/repos/beachside-compute/fixture", trustedGrant.token)).status,
+      (await call(a, "/api/v3/repos/beachside-compute/fixture", grant.token)).status,
       200,
     );
     await error(
       await call(
         a,
         "/api/v3/repos/beachside-compute/fixture/issues/1/comments",
-        trustedGrant.token,
+        grant.token,
         "POST",
         { body: "blocked" },
       ),
@@ -1833,8 +1833,7 @@ test("scopes GitHub App tokens by repository ID and preset, and enforces proxy r
       "github_scope_forbidden",
     );
 
-    const callsAfterTrusted = await tokenCalls();
-    assert.deepEqual(callsAfterTrusted.at(-1), {
+    assert.deepEqual((await tokenCalls()).at(-1), {
       tenant: tenantA,
       installationId: 4242,
       repositoryIds: [777],
