@@ -1901,7 +1901,7 @@ test("stores only sealed material, keeps rotation scope, and revokes on disable 
   const item = `/integrations/${id}`;
   const path = `/gateway/${id}/v1/models`;
   const initial = "managed-credential-first-canary";
-  const replacement = "managed-credential-rotated-canary";
+  const replacement = "managed-credential-rotated-probe";
 
   const url = "https://broker.test";
   const adminClient = createCredentialBrokerAdmin({ url, apiKey: adminKey, fetch: relayRequest });
@@ -2005,8 +2005,8 @@ test("stores only sealed material, keeps rotation scope, and revokes on disable 
 
     const rotatedMeta = await rotate(replacement);
     assert.equal(rotatedMeta.credentialVersion, 2);
-    assert.equal(rotatedMeta.keyHint, "managed-…nary");
-    assert.equal((await adminClient.integrations.get(id)).keyHint, "managed-…nary");
+    assert.equal(rotatedMeta.keyHint, "managed-…robe");
+    assert.equal((await adminClient.integrations.get(id)).keyHint, "managed-…robe");
     await proxy(first.token, replacement);
     assert.equal((await rotate(replacement)).credentialVersion, 3);
     const rotatedStored = await readSealed(id);
