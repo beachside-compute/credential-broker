@@ -45,6 +45,16 @@ export function failure(
   return Response.json({ error, ...detail }, { status, headers });
 }
 
+const retainedBodyLimit = 1 << 20;
+
+function retainableBody(request: Request) {
+  if (!request.body) return true;
+
+  const length = Number(request.headers.get("content-length") ?? Number.NaN);
+
+  return Number.isSafeInteger(length) && length <= retainedBodyLimit;
+}
+
 export async function upstream(
   request: Request,
   target: Route,
@@ -71,7 +81,9 @@ export async function upstream(
     integration.authorize(headers, credential.value, target.type);
   }
 
-  const retryable = githubRetryable(target, request);
+  // A retry needs the body again, so only a small declared body is held; a larger or chunked one
+  // (a big git-upload-pack negotiation) streams once without retry, inside the Worker memory limit.
+  const retryable = githubRetryable(target, request) && retainableBody(request);
   const body = retryable && request.body ? await request.arrayBuffer() : request.body;
 
   let response: Response;
