@@ -94,6 +94,18 @@ const secretValue = /^[\x21-\x7e]{1,4096}$/;
 
 const utcTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
+const grantIdFormat = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+function grantId(id: string) {
+  if (typeof id !== "string" || !grantIdFormat.test(id))
+    throw new CredentialBrokerError(
+      "INVALID_ARGUMENT",
+      "Grant IDs are UUIDs, as `grant list` shows them",
+    );
+
+  return id;
+}
+
 function requireId(id: string) {
   if (typeof id !== "string" || !integrationName.test(id))
     throw new CredentialBrokerError("INVALID_ARGUMENT", "Invalid broker integration identifier");
@@ -455,7 +467,7 @@ export function createCredentialBrokerAdmin(options: CredentialBrokerAdminOption
       /** Revoke any grant, whoever issued it. */
       async revoke(id: string, call: BrokerRequestOptions = {}) {
         await request(
-          `/v1/admin/grants/${encodeURIComponent(id)}`,
+          `/v1/admin/grants/${grantId(id)}`,
           "DELETE",
           204,
           call,
@@ -863,6 +875,9 @@ const adminMessages = {
   alert_destination_not_found: (id) =>
     `Alert destination ${id} was not found. List them with \`${hint("alert list")}\``,
   alert_destination_limit: () => "The broker already holds its limit of 5 alert destinations",
+  grant_not_found: (id) =>
+    `Grant ${id} was not found. It may have expired or been revoked. List them with \`${hint("grant list --all")}\``,
+  invalid_grant_id: () => "Grant IDs are UUIDs, as `grant list` shows them",
   canary_not_found: (id) => `Canary ${id} was not found. List them with \`${hint("canary list")}\``,
   canary_limit: () => "The broker already holds its limit of 100 canaries",
   invalid_canary_request: () => "The broker rejected the canary request",
