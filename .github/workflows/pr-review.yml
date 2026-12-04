@@ -2,6 +2,8 @@
 # Freestyle sandbox and posts one review with `gh`. GitHub and model access come from a
 # credential-broker grant issued with this job's OIDC token, so this repository holds no GitHub or
 # model keys. The reviewer itself lives in beachside-compute/beachside under examples/pr-review.
+# Settings are in its README (beachside.run/docs/recipes/pr-review/); BEACHSIDE_TOKEN, an optional
+# Beachside Cloud org API token, puts the review sandboxes in the org's fleet.
 name: PR review
 
 on:

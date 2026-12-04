@@ -48,7 +48,7 @@ jobs:
   image:
     if: >-
       vars.PR_REVIEW_ENABLED == 'true' &&
-      (github.event.schedule == '11 10 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.image))
+      (github.event.schedule == '41 9 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.image))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
