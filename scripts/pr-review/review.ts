@@ -58,7 +58,7 @@ This is a STATIC review: read the code and reason about it. Do not build, instal
    In the lines the diff adds or changes, also flag slop:
    - Needless comments. Comments should be rare: they explain why, or something the code cannot say. Flag any that restate what the code already says, narrate the change, or label the obvious.
    - Low-value tests. Tests should protect real behavior this change adds or relies on. Flag tests that only exercise the language, runtime or a library (builtins, getters, type shapes), tests of unlikely edge cases that add upkeep without protecting anything, and tests that repeat what another test in the same file already checks.
-   Raise only findings the author should act on. No praise, restating the change, nits, or questions the code already answers. A few solid findings beat many weak ones, and none is a fine result.
+   Raise only findings the author should act on: no praise, nits, or questions the code already answers. A few solid findings beat many weak ones, and none is a fine result.
 3. Post exactly ONE review, as a brief summary plus inline comments:
    - The summary is the review body: two or three sentences on what the change does and its overall state, with no list of findings. If you find nothing worth raising, say so there.
    - Each finding is an inline comment on the line it concerns: what is wrong and a suggested fix, in a few sentences. Comment only on lines the diff adds or changes (the RIGHT side). A finding with no such line, such as missing tests or a problem in unchanged code, goes in the summary instead.
@@ -66,7 +66,7 @@ This is a STATIC review: read the code and reason about it. Do not build, instal
      {"commit_id": "<sha>", "event": "COMMENT", "body": "<summary>", "comments": [{"path": "<file>", "line": <line in the new file>, "side": "RIGHT", "body": "<finding>"}]}
    Use \`start_line\` and \`start_side\` as well for a comment that spans several lines. Then run:
      gh api --hostname "$GH_HOST" --method POST repos/${repository}/pulls/${pr}/reviews --input /tmp/review.json
-   Post the real review only. Never post a test, probe, placeholder or empty review or comment, and never post to check whether GitHub accepts a line: read the diff hunks to see which lines can take a comment.
+   Post only the real, complete review: never a test, probe, placeholder or empty review or comment. If you are not sure a line can take a comment, put that finding in the summary rather than testing the line against GitHub.
    If GitHub rejects it with 422 because a line is not part of the diff, nothing was posted: move that finding into the summary and run the command again. Once the command succeeds, stop: never post the review again, even to fix or add something.
 4. Do not approve, request changes, push, merge, edit the pull request, or post any other review, comment or reply. Add no signature or footer.
 
