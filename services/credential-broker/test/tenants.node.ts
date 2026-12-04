@@ -70,6 +70,10 @@ const trusted = await generateKeyPair("ES256");
 
 const trustedJwk = { ...(await exportJWK(trusted.publicKey)), kid: "trusted-fixture" };
 
+const boundIssuer = "https://control.example.net";
+
+const boundJWKS = `${boundIssuer}/.well-known/jwks.json`;
+
 const policyEntry = {
   issuer: trustedIssuer,
   jwksUri: trustedJWKS,
@@ -108,9 +112,10 @@ function options(
     script: worker.outputFiles[0].text,
     compatibilityDate: "2026-09-25",
     unsafeInspectDurableObjects: true,
-    ...(githubApp && {
-      serviceBindings: { GITHUB_APP_TOKENS: { name: "tokens", entrypoint: "Tokens" } },
-    }),
+    serviceBindings: {
+      ISSUER_KEYS: { name: "issuer-keys", entrypoint: "IssuerKeys" },
+      ...(githubApp && { GITHUB_APP_TOKENS: { name: "tokens", entrypoint: "Tokens" } }),
+    },
     durableObjects: {
       ...(registry && { REGISTRY: { className: "GrantRegistry", useSQLite: true } }),
       ...(enabled && { DIRECTORY: { className: "TenantDirectory", useSQLite: true } }),
@@ -176,7 +181,22 @@ function options(
     compatibilityDate: "2026-09-25",
   };
 
-  const workers = [broker, client, ...(githubApp ? [tokens] : [])];
+  // Stands in for a control plane in the broker's own account, reachable only by service binding.
+  const issuerKeys: V4WorkerOptions = {
+    name: "issuer-keys",
+    modules: true,
+    script: `import { WorkerEntrypoint } from "cloudflare:workers";
+      export class IssuerKeys extends WorkerEntrypoint {
+        jwks({ issuer }) {
+          if (issuer !== ${JSON.stringify(boundIssuer)}) throw new Error("unknown_issuer");
+          return { keys: [${JSON.stringify(trustedJwk)}] };
+        }
+      }
+      export default { fetch: () => new Response(null, { status: 404 }) };`,
+    compatibilityDate: "2026-09-25",
+  };
+
+  const workers = [broker, client, issuerKeys, ...(githubApp ? [tokens] : [])];
 
   return {
     alerts,
@@ -810,6 +830,49 @@ async function signed({
     .setExpirationTime(expiration)
     .sign(algorithm === "ES256" ? trusted.privateKey : github.privateKey);
 }
+
+test("trusted issuers can serve their keys over the ISSUER_KEYS binding", async () => {
+  const entry: TrustedIssuer = {
+    ...policyEntry,
+    issuer: boundIssuer,
+    jwksUri: boundJWKS,
+    keysFromService: true,
+  };
+
+  const status = z.object({ role: z.enum(["admin", "issuer"]) });
+
+  {
+    const { runtime, call, provision } = fixture(true, true, entry);
+
+    try {
+      await provision(tenantA);
+      const adminToken = await signed({ role: "admin", issuer: boundIssuer });
+
+      assert.equal(
+        status.parse(await (await call(a, "/v1/status", adminToken)).json()).role,
+        "admin",
+      );
+    } finally {
+      await runtime.dispose();
+    }
+  }
+
+  // Keys the service won't serve refuse the token rather than falling back to a public fetch.
+  const { runtime, call, provision } = fixture(true, true, {
+    ...entry,
+    issuer: trustedIssuer,
+    jwksUri: trustedJWKS,
+  });
+
+  try {
+    await provision(tenantA);
+    const adminToken = await signed({ role: "admin" });
+
+    assert.equal((await call(a, "/v1/status", adminToken)).status, 401);
+  } finally {
+    await runtime.dispose();
+  }
+});
 
 test("trusted issuers act on one hosted subdomain and own only their subject's grants", async () => {
   const { runtime, call, control, provision, seed, issue } = fixture(true, true, policyEntry);

@@ -1,4 +1,5 @@
-import { createRemoteJWKSet, customFetch, decodeJwt, jwtVerify } from "jose";
+import { createLocalJWKSet, createRemoteJWKSet, customFetch, decodeJwt, jwtVerify } from "jose";
+import type { JSONWebKeySet } from "jose";
 import { z } from "zod";
 import type { Principal } from ".";
 import { tokenHash } from "../grants/tokens";
@@ -14,7 +15,39 @@ const claims = z.object({
   integrations: z.array(integrationId).max(100).optional(),
 });
 
+/** The hosted control plane's RPC entrypoint that serves its token-signing public keys. */
+export interface IssuerKeyService {
+  jwks(request: { issuer: string }): Promise<JSONWebKeySet>;
+}
+
+export interface TrustedIssuerBindings {
+  /** Present only on a hosted broker bound to the control plane. */
+  ISSUER_KEYS?: IssuerKeyService;
+}
+
 const keysets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+
+const serviceKeyLifetime = 60_000;
+
+const serviceKeys = new Map<
+  string,
+  { expires: number; keys: ReturnType<typeof createLocalJWKSet> }
+>();
+
+// Keys from the control plane's RPC binding; a public fetch to it from this account fails.
+async function serviceIssuerKeys(entry: TrustedIssuer, service: IssuerKeyService | undefined) {
+  if (!service) throw new Error("Trusted issuer keys need the ISSUER_KEYS binding");
+
+  const cached = serviceKeys.get(entry.issuer);
+
+  if (cached && cached.expires > Date.now()) return cached.keys;
+
+  const keys = createLocalJWKSet(await service.jwks({ issuer: entry.issuer }));
+
+  serviceKeys.set(entry.issuer, { expires: Date.now() + serviceKeyLifetime, keys });
+
+  return keys;
+}
 
 function issuerKeys(entry: TrustedIssuer) {
   const id = JSON.stringify([entry.issuer, entry.jwksUri]);
@@ -54,6 +87,7 @@ export async function trustedPrincipal(
   tenant: string,
   role: TenantRole,
   audience: string,
+  bindings: TrustedIssuerBindings = {},
 ): Promise<Principal | undefined> {
   if (entries.length === 0 || token.split(".").length !== 3) return;
 
@@ -73,13 +107,19 @@ export async function trustedPrincipal(
     )
       return;
 
-    const { payload } = await jwtVerify(token, issuerKeys(entry), {
-      issuer: entry.issuer,
-      audience: entry.audience,
-      algorithms: ["ES256"],
-      requiredClaims: ["iss", "aud", "sub", "iat", "exp", "tenant", "role"],
-      maxTokenAge: 600,
-    });
+    const { payload } = await jwtVerify(
+      token,
+      entry.keysFromService
+        ? await serviceIssuerKeys(entry, bindings.ISSUER_KEYS)
+        : issuerKeys(entry),
+      {
+        issuer: entry.issuer,
+        audience: entry.audience,
+        algorithms: ["ES256"],
+        requiredClaims: ["iss", "aud", "sub", "iat", "exp", "tenant", "role"],
+        maxTokenAge: 600,
+      },
+    );
 
     const result = claims.safeParse(payload);
 

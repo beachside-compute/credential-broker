@@ -119,6 +119,11 @@ const issuerURL = z
 const trustedIssuer = z.strictObject({
   issuer: issuerURL,
   jwksUri: issuerURL,
+  /**
+   * Read the issuer's keys from the ISSUER_KEYS RPC binding instead of fetching `jwksUri`, for a
+   * control plane in the broker's own Cloudflare account: a public fetch between those fails.
+   */
+  keysFromService: z.literal(true).optional(),
   audience: z.string().min(1).max(256),
   roles: z
     .array(tenantRole)
