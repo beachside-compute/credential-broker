@@ -437,6 +437,51 @@ test("uses each integration's reported kind, so provider shorthands work with ge
   expect(grant.integrations).toEqual(["gh", "gpt", "openrouter", "work"]);
 });
 
+test("a Gemini integration also sets GOOGLE_GEMINI_BASE_URL, which Gemini clients and agy read", async () => {
+  const broker = (kinds: Record<string, string>) =>
+    createCredentialBroker({
+      url,
+      auth: { apiKey: key },
+      async fetch(request) {
+        if (request.method === "DELETE") return new Response(null, { status: 204 });
+        const { integrations } = await request.json();
+
+        return Response.json({ id, token, expiresAt, integrations, kinds }, { status: 201 });
+      },
+    });
+
+  const signal = new AbortController().signal;
+
+  const expected = {
+    GEMINI_BASE_URL: `${url}/gateway/google`,
+    GEMINI_API_KEY: token,
+    GOOGLE_GEMINI_BASE_URL: `${url}/gateway/google`,
+  };
+
+  const byId = await broker({ google: "gemini" })
+    .sandbox({ integrations: ["google"] })
+    .acquire(signal);
+
+  expect(byId.env).toEqual(expected);
+
+  const shorthand = await broker({ google: "gemini" })
+    .sandbox({ gemini: "google" })
+    .acquire(signal);
+
+  expect(shorthand.env).toEqual(expected);
+
+  await expect(
+    broker({ google: "gemini" })
+      .sandbox({
+        integrations: ["google"],
+        endpoints: [
+          { integration: "other", baseURLEnv: "GOOGLE_GEMINI_BASE_URL", apiKeyEnv: "OTHER_KEY" },
+        ],
+      })
+      .acquire(signal),
+  ).rejects.toThrow("Two integrations would set GOOGLE_GEMINI_BASE_URL");
+});
+
 test("refuses a GitHub shorthand that names a non-GitHub integration and revokes the grant", async () => {
   const methods: string[] = [];
 

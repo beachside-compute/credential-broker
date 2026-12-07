@@ -109,7 +109,8 @@ export interface SandboxEndpoint {
 export interface SandboxIntegrations {
   /**
    * Integrations whose variables follow their kind, as the broker reports it: GitHub sets up git
-   * and gh, Anthropic, OpenAI and OpenRouter set `<PROVIDER>_BASE_URL` and `<PROVIDER>_API_KEY`,
+   * and gh, Anthropic, OpenAI, OpenRouter and Gemini set `<PROVIDER>_BASE_URL` and
+   * `<PROVIDER>_API_KEY` (Gemini also sets `GOOGLE_GEMINI_BASE_URL`),
    * and a generic HTTP integration sets `<ID>_BASE_URL` and `<ID>_API_KEY` (`my-api` becomes
    * `MY_API_*`). Use `endpoints` to pick other names.
    */
@@ -118,6 +119,7 @@ export interface SandboxIntegrations {
   anthropic?: string;
   openai?: string;
   openrouter?: string;
+  gemini?: string;
   endpoints?: readonly SandboxEndpoint[];
   /** 1 second to 7 days. Defaults to 900. */
   ttlSeconds?: number;
@@ -200,6 +202,13 @@ export function integrationBaseURL(base: URL, id: string, kind: BrokerIntegratio
   const gateway = gatewayBaseURL(base, id);
 
   return definition.family === "model" ? `${gateway}${definition.clientPath}` : gateway;
+}
+
+/** Other variables that also carry an integration's base URL, such as `GOOGLE_GEMINI_BASE_URL`. */
+export function integrationBaseURLAliases(kind: BrokerIntegrationKindName): readonly string[] {
+  const definition = integrationDefinition(kind);
+
+  return definition.family === "model" ? definition.baseURLEnvAliases : [];
 }
 
 /** Resolve a fresh GitHub Actions identity token per broker request. Run on the trusted host. */
@@ -556,6 +565,7 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
     anthropic,
     openai,
     openrouter,
+    gemini,
     endpoints = [],
     ttlSeconds,
     label,
@@ -563,7 +573,7 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
     if (!Array.isArray(automatic))
       throw new CredentialBrokerError("INVALID_ARGUMENT", "Invalid broker grant request");
 
-    const integrations = [...automatic, github, anthropic, openai, openrouter].filter(
+    const integrations = [...automatic, github, anthropic, openai, openrouter, gemini].filter(
       (id) => id !== undefined,
     );
 
@@ -586,11 +596,15 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
       [anthropic, "ANTHROPIC"],
       [openai, "OPENAI"],
       [openrouter, "OPENROUTER"],
+      [gemini, "GEMINI"],
     ]) {
       if (id === undefined) continue;
       variables.add(`${prefix}_BASE_URL`);
       variables.add(`${prefix}_API_KEY`);
     }
+
+    if (gemini !== undefined)
+      for (const name of integrationBaseURLAliases("gemini")) variables.add(name);
 
     const bindings = endpoints.map(({ integration, baseURLEnv, apiKeyEnv }) => {
       for (const name of [baseURLEnv, apiKeyEnv]) {
@@ -663,8 +677,12 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
             prefixes.push([id, grantEnvPrefix(id, kind), kind]);
         }
 
-        for (const [id, prefix] of prefixes) {
-          for (const name of [`${prefix}_BASE_URL`, `${prefix}_API_KEY`]) {
+        for (const [id, prefix, kind] of prefixes) {
+          for (const name of [
+            `${prefix}_BASE_URL`,
+            `${prefix}_API_KEY`,
+            ...integrationBaseURLAliases(kind),
+          ]) {
             if (
               variables.has(name) ||
               prefixes.some(([other, same]) => other !== id && same === prefix)
@@ -678,6 +696,8 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
         for (const [id, prefix, kind] of prefixes) {
           env[`${prefix}_BASE_URL`] = url(id, kind);
           env[`${prefix}_API_KEY`] = grant.token;
+
+          for (const alias of integrationBaseURLAliases(kind)) env[alias] = url(id, kind);
         }
 
         if (gitHost !== undefined) {
@@ -700,6 +720,13 @@ export function createCredentialBroker(options: CredentialBrokerOptions) {
         if (openrouter !== undefined) {
           env.OPENROUTER_BASE_URL = url(openrouter, "openrouter");
           env.OPENROUTER_API_KEY = grant.token;
+        }
+
+        if (gemini !== undefined) {
+          env.GEMINI_BASE_URL = url(gemini, "gemini");
+          env.GEMINI_API_KEY = grant.token;
+
+          for (const alias of integrationBaseURLAliases("gemini")) env[alias] = env.GEMINI_BASE_URL;
         }
 
         for (const { integration, baseURLEnv, apiKeyEnv } of bindings) {

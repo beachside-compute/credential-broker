@@ -2,7 +2,8 @@ import { endpointBaseURL, safeEndpointPath } from "../../../../src/endpoint";
 import type { GitHubAccessPreset } from "../config";
 import { bearer, grantTokenPattern } from "../grants/tokens";
 import type { ModelDefinition } from "../../../../src/integrations";
-import { brokerIntegration } from "../integrations/definitions";
+import { brokerIntegration, grantKeyHeaders } from "../integrations/definitions";
+import type { GrantKeyHeader } from "../integrations/definitions";
 import type { IntegrationTarget } from "../integrations/types";
 
 const repo = "[A-Za-z0-9_.-]+";
@@ -131,16 +132,11 @@ function hasSensitiveQuery(params: URLSearchParams): boolean {
 }
 
 function modelAllowed(definition: ModelDefinition, path: string, method: string): boolean {
-  if (
-    (method === "GET" || method === "HEAD") &&
-    /^\/v1\/models(?:\/[a-zA-Z0-9_.:-]+)?$/.test(path)
-  ) {
-    return true;
-  }
+  if ((method === "GET" || method === "HEAD") && definition.models.test(path)) return true;
 
   if (method !== "POST") return false;
 
-  return definition.generate.includes(path);
+  return definition.generate.test(path);
 }
 
 function githubAllowed(path: string, method: string): boolean {
@@ -194,20 +190,35 @@ export function githubPresetAllowed(
   return !repoMerge.test(target.url.pathname);
 }
 
-export function sandboxToken(request: Request, target: RequestRoute): string | undefined {
-  const authorization = request.headers.get("authorization");
-  const key = request.headers.get("x-api-key");
+export interface SandboxToken {
+  token: string;
+  /** The provider API-key header the grant came in, or undefined for `authorization`. */
+  keyHeader?: GrantKeyHeader;
+}
 
-  if (authorization !== null && key !== null) return;
+/** A grant in exactly one of `authorization` or, on gateway routes, a provider API-key header. */
+export function sandboxToken(request: Request, target: RequestRoute): SandboxToken | undefined {
+  const authorization = request.headers.get("authorization");
+  const keys = grantKeyHeaders.filter((name) => request.headers.has(name));
+
+  if (keys.length + (authorization === null ? 0 : 1) > 1) return;
+
+  if (authorization === null) {
+    const [keyHeader] = keys;
+    const token = keyHeader && request.headers.get(keyHeader);
+
+    return target.type === "gateway" && token && grantTokenPattern.test(token)
+      ? { token, keyHeader }
+      : undefined;
+  }
+
   let token = bearer(authorization);
 
   if (!token && target.type === "git") token = gitBasic(authorization);
 
-  if (!token && target.type === "api") token = authorization?.match(/^token ([!-~]+)$/i)?.[1];
+  if (!token && target.type === "api") token = authorization.match(/^token ([!-~]+)$/i)?.[1];
 
-  if (authorization === null && target.type === "gateway") token = key ?? undefined;
-
-  return token && grantTokenPattern.test(token) ? token : undefined;
+  return token && grantTokenPattern.test(token) ? { token } : undefined;
 }
 
 function gitBasic(authorization: string | null): string | undefined {
@@ -245,7 +256,7 @@ export function brokerLink(value: string, target: Route): string | undefined {
     const definition = brokerIntegration(target.integration.kind);
     const prefix = definition.family === "model" ? definition.upstreamPrefix : "";
 
-    if (!path.startsWith(`${prefix}/v1/`)) return;
+    if (!path.startsWith(`${prefix}/v1`)) return;
     path = `/gateway/${target.integration.id}${path.slice(prefix.length)}`;
   }
 

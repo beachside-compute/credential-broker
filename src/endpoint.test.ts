@@ -80,11 +80,28 @@ test("OpenRouter setup explains the integration ID and defaults to openrouter on
   expect((await configureIntegration(second)).id).toBe("router-work");
 });
 
+test("Gemini setup creates the built-in gemini kind and never shows the key", async () => {
+  const prompts = fixturePrompter(["gemini", "", "fixture-gemini-key", "y"]);
+
+  expect(await configureIntegration(prompts)).toEqual({
+    id: "gemini",
+    kind: "gemini",
+    credential: { source: "encrypted-store", value: "fixture-gemini-key" },
+  });
+  expect(prompts.passwords).toEqual(["Gemini API key"]);
+  expect(prompts.confirmations.join("\n")).toContain("x-goog-api-key");
+  expect(prompts.confirmations.join("\n")).not.toContain("fixture-gemini-key");
+
+  await expect(
+    configureIntegration(fixturePrompter(["gemini", "", " bad key", "y"])),
+  ).rejects.toThrow("Secret must contain");
+});
+
 test("Anthropic wizard configures the version, masks the key and rejects malformed inputs before confirmation", async () => {
   const prompts = fixturePrompter(["anthropic", "", "fixture-anthropic-key", "y"]);
   const config = await configureIntegration(prompts);
 
-  expect(config.endpoint).toEqual({
+  expect(config.kind === "http" && config.endpoint).toEqual({
     baseURL: "https://api.anthropic.com",
     headers: [
       { name: "x-api-key", secret: true },

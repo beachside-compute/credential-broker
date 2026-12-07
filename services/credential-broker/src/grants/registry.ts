@@ -11,6 +11,7 @@ import type {
   StoredIntegration,
 } from "../integrations/types";
 import type { TripRequest } from "../canaries/types";
+import type { GrantKeyHeader } from "../integrations/definitions";
 import type { TenantRole } from "../tenants/identity";
 import type { TenantQuota } from "../tenants/quota";
 import { deploymentConfig } from "../tenants/tenant";
@@ -263,18 +264,11 @@ export class GrantRegistry extends DurableObject<Env> {
   authorize(
     hash: string,
     selector: IntegrationSelector,
-    usesApiKeyHeader: boolean,
+    keyHeader: GrantKeyHeader | undefined,
     deploymentLimits: RequestLimits | undefined,
     request: TripRequest,
   ) {
-    return requestStore.authorize(
-      this.store,
-      hash,
-      selector,
-      usesApiKeyHeader,
-      deploymentLimits,
-      request,
-    );
+    return requestStore.authorize(this.store, hash, selector, keyHeader, deploymentLimits, request);
   }
 
   renewLease(leaseId: string) {

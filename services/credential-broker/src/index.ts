@@ -375,16 +375,17 @@ app.all("*", async (context) => {
 
   if (!incoming) return failure(404, "unsupported_route");
 
-  const token = sandboxToken(request, incoming);
+  const presented = sandboxToken(request, incoming);
   const isGit = incoming.type === "git";
 
-  if (!token) return failure(401, "grant_authentication_required", isGit);
+  if (!presented) return failure(401, "grant_authentication_required", isGit);
 
   const tenant = await resolveTenant(context);
 
   if (!tenant) return failure(401, "grant_invalid", isGit);
 
   const store = tenant.store;
+  const { token, keyHeader } = presented;
 
   const selector: IntegrationSelector =
     incoming.type === "gateway" ? { type: "gateway", id: incoming.id } : { type: "github" };
@@ -392,7 +393,7 @@ app.all("*", async (context) => {
   const authorized = await store.authorize(
     await tokenHash(token),
     selector,
-    request.headers.has("x-api-key"),
+    keyHeader,
     tenant.id === defaultTenant ? ((await tenant.config()).limits ?? {}) : undefined,
     tripRequest(
       request,
