@@ -26,7 +26,7 @@ jobs:
       commit: ${{ steps.plan.outputs.commit }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -39,7 +39,7 @@ jobs:
         env:
           BEFORE_SHA: ${{ github.event.before }}
         run: bun scripts/release.mjs worker-plan "$RUNNER_TEMP/worker-release-notes.md"
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         if: steps.plan.outputs.release == 'true'
         with:
           node-version: 24
@@ -51,7 +51,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run deploy:wrangler --dry-run --outdir "$RUNNER_TEMP/wrangler-dry-run"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.plan.outputs.release == 'true'
         with:
           name: worker-release-notes
@@ -67,12 +67,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.qualify.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: worker-release-notes
           path: ${{ runner.temp }}
