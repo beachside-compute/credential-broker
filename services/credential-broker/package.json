@@ -24,7 +24,7 @@
     "@cloudflare/workers-types": "5.20261129.1",
     "drizzle-kit": "0.31.11",
     "esbuild": "0.28.2",
-    "miniflare": "5.20260925.0-alpha",
+    "miniflare": "5.20261127.1-beta",
     "wrangler": "4.169.1"
   }
 }
