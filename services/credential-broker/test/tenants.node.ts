@@ -371,28 +371,30 @@ test("host selection isolates authorization, data keys, credentials and limits",
       seed(a, left.adminKey, "model", "upstream-a"),
       seed(b, right.adminKey, "model", "upstream-b"),
     ]);
-    await Promise.all([
-      error(
-        await call(b, integrationPath, left.adminKey),
-        401,
-        "administrator_authentication_required",
-      ),
-      error(
-        await call(domain, integrationPath, left.adminKey),
-        401,
-        "administrator_authentication_required",
-      ),
-      error(await call(a, integrationPath, admin), 401, "administrator_authentication_required"),
-      error(await issue(b, left.issuerKey), 401, "orchestrator_authentication_required"),
-      error(await issue(domain, left.issuerKey), 401, "orchestrator_authentication_required"),
-      error(await issue(a, issuer), 401, "orchestrator_authentication_required"),
-      error(await issue(a, left.adminKey), 401, "orchestrator_authentication_required"),
-      error(
-        await call(a, integrationPath, left.issuerKey),
-        401,
-        "administrator_authentication_required",
-      ),
-    ]);
+    await error(
+      await call(b, integrationPath, left.adminKey),
+      401,
+      "administrator_authentication_required",
+    );
+    await error(
+      await call(domain, integrationPath, left.adminKey),
+      401,
+      "administrator_authentication_required",
+    );
+    await error(
+      await call(a, integrationPath, admin),
+      401,
+      "administrator_authentication_required",
+    );
+    await error(await issue(b, left.issuerKey), 401, "orchestrator_authentication_required");
+    await error(await issue(domain, left.issuerKey), 401, "orchestrator_authentication_required");
+    await error(await issue(a, issuer), 401, "orchestrator_authentication_required");
+    await error(await issue(a, left.adminKey), 401, "orchestrator_authentication_required");
+    await error(
+      await call(a, integrationPath, left.issuerKey),
+      401,
+      "administrator_authentication_required",
+    );
 
     const [ga, gb] = await Promise.all([
       issue(a, left.issuerKey).then(async (r) => grantToken.parse(await r.json())),
