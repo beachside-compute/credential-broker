@@ -17,7 +17,12 @@ updates:
       prefix: "deps"
       prefix-development: "deps-dev"
     groups:
-      # One PR for all minor and patch updates; each major gets its own PR.
+      # Lint, format and type-check toolchain bumps get their own PR so they can be reviewed
+      # apart from runtime changes. A dependency goes to the first group it matches.
+      toolchain:
+        patterns: ["typescript", "oxlint", "oxfmt", "turbo", "@cloudflare/oxlint-config", "@astrojs/check"]
+        update-types: ["minor", "patch"]
+      # One PR for all other minor and patch updates; each major gets its own PR.
       minor-and-patch:
         update-types: ["minor", "patch"]
 
