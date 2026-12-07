@@ -557,6 +557,105 @@ describe("credential broker running in workerd", () => {
     );
   });
 
+  test("routes Gemini with the grant in x-goog-api-key and injects the key the same way", async () => {
+    const geminiKey = "gemini_upstream_fixture_key";
+
+    await createIntegration("gemini", "gemini", { source: "encrypted-store", value: geminiKey });
+
+    try {
+      await eligible([...defaultNames, "gemini"]);
+      const { token } = await grant(["gemini", "anthropic"]);
+
+      const call = (path: string, headers: Record<string, string>, method = "GET") =>
+        runtime.dispatchFetch(`https://broker.test/gateway${path}`, {
+          method,
+          headers,
+          body: method === "POST" ? "{}" : undefined,
+          redirect: "manual",
+        });
+
+      const status = async (response: Awaited<ReturnType<typeof call>>) => {
+        await response.body?.cancel();
+
+        return response.status;
+      };
+
+      const listed = await call("/gemini/v1beta/models?pageSize=5", { "x-goog-api-key": token });
+      assert.equal(listed.status, 200);
+      assert.deepEqual(await listed.json(), { fixture: true });
+      let last = seen.at(-1)!;
+      assert.equal(
+        last.url.href,
+        "https://generativelanguage.googleapis.com/v1beta/models?pageSize=5",
+      );
+      assert.equal(last.headers.get("x-goog-api-key"), geminiKey);
+      assert.equal(last.headers.has("authorization"), false);
+
+      const streamed = await call(
+        "/gemini/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+        { "x-goog-api-key": token, "content-type": "application/json" },
+        "POST",
+      );
+
+      assert.equal(await status(streamed), 200);
+      last = seen.at(-1)!;
+      assert.equal(last.url.pathname, "/v1beta/models/gemini-2.5-flash:streamGenerateContent");
+      assert.equal(last.url.search, "?alt=sse");
+      assert.equal(last.headers.get("x-goog-api-key"), geminiKey);
+      assert.ok(!JSON.stringify([...last.headers]).includes(token));
+
+      // A bearer grant works too, as for every gateway.
+      assert.equal(
+        await status(
+          await call(
+            "/gemini/v1/models/text-embedding-004:embedContent",
+            { authorization: `Bearer ${token}` },
+            "POST",
+          ),
+        ),
+        200,
+      );
+
+      const before = seen.length;
+
+      // Each provider takes the grant only in the header its own client sends the key in.
+      assert.equal(await status(await call("/gemini/v1beta/models", { "x-api-key": token })), 401);
+      assert.equal(
+        await status(await call("/anthropic/v1/models", { "x-goog-api-key": token })),
+        401,
+      );
+      // One grant, one header.
+      assert.equal(
+        await status(
+          await call("/gemini/v1beta/models", {
+            "x-goog-api-key": token,
+            authorization: `Bearer ${token}`,
+          }),
+        ),
+        401,
+      );
+      // Grants never ride in the query string, where logs keep them.
+      assert.equal(await status(await call(`/gemini/v1beta/models?key=${token}`, {})), 401);
+      assert.equal(
+        await status(await call(`/gemini/v1beta/models?key=${token}`, { "x-goog-api-key": token })),
+        404,
+      );
+
+      for (const path of [
+        "/gemini/v1beta/files",
+        "/gemini/v1beta/models/gemini-2.5-flash:predictLongRunning",
+        "/gemini/v1beta/cachedContents",
+        "/gemini/upload/v1beta/files",
+      ])
+        assert.equal(await status(await call(path, { "x-goog-api-key": token }, "POST")), 404);
+
+      assert.equal(seen.length, before);
+    } finally {
+      await admin("/integrations/gemini", "DELETE");
+      await eligible(defaultNames);
+    }
+  });
+
   test("injects only at fixed upstreams and rejects unsafe query, redirect and routes", async () => {
     const issued = await grant([...kinds]);
 

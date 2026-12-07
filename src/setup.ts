@@ -18,6 +18,7 @@ const presets: readonly { id: string; name: string; baseURL?: string }[] = [
   { id: "cloudflare", name: "Cloudflare AI Gateway (OpenAI provider)" },
   { id: "openai", name: "OpenAI", baseURL: "https://api.openai.com/v1" },
   { id: "anthropic", name: "Anthropic", baseURL: "https://api.anthropic.com" },
+  { id: "gemini", name: "Google Gemini", baseURL: "https://generativelanguage.googleapis.com" },
   { id: "custom", name: "Custom HTTPS endpoint" },
 ];
 
@@ -77,7 +78,7 @@ export async function configureIntegration({
   text,
   password,
   confirm,
-}: IntegrationPrompter): Promise<Extract<BrokerIntegrationInput, { kind: "http" }>> {
+}: IntegrationPrompter): Promise<BrokerIntegrationInput> {
   const selected = await select(
     "Choose a provider",
     presets.map(({ id, name }) => ({ value: id, label: name })),
@@ -92,6 +93,22 @@ export async function configureIntegration({
     preset.id;
 
   if (!integrationName.test(id)) return setupError("Invalid broker integration identifier");
+
+  // Gemini is a built-in provider: the broker fixes its upstream and API paths, and sandboxes get
+  // GEMINI_API_KEY with GOOGLE_GEMINI_BASE_URL, the names Gemini clients and agy read.
+  if (preset.id === "gemini") {
+    const value = await password("Gemini API key");
+
+    if (!endpointSecretValue.test(value))
+      return setupError(
+        "Secret must contain 1 to 4096 printable ASCII characters without leading or trailing space",
+      );
+
+    if (!(await confirm(`Create ${id} for ${preset.baseURL} with header x-goog-api-key?`)))
+      return setupError("Integration setup cancelled");
+
+    return { id, kind: "gemini", credential: { source: "encrypted-store", value } };
+  }
 
   let address = preset.baseURL;
 

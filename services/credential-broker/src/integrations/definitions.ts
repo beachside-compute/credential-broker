@@ -22,11 +22,19 @@ export type Authorize = (
 interface Behaviour {
   /** Default per grant and integration. Git clones and fetches burst far more than model calls. */
   limit: RequestLimit;
-  /** Whether a sandbox may present its grant in `x-api-key`. */
-  apiKeyHeader: boolean;
+  /** Headers other than `authorization` in which a sandbox may present its grant. */
+  keyHeaders: readonly GrantKeyHeader[];
   /** The largest stored credential plaintext. */
   maxCredentialBytes: number;
 }
+
+/** Provider API-key headers a sandbox may carry its grant in, as its client sends the key. */
+export const grantKeyHeaders = ["x-api-key", "x-goog-api-key"] as const;
+
+export type GrantKeyHeader = (typeof grantKeyHeaders)[number];
+
+const isGrantKeyHeader = (name: string): name is GrantKeyHeader =>
+  grantKeyHeaders.some((header) => header === name);
 
 export type BrokerIntegration =
   | (GitHubDefinition & Behaviour & { authorize: Authorize })
@@ -46,7 +54,7 @@ function model(definition: ModelDefinition): BrokerIntegration {
   return {
     ...definition,
     limit: { requestsPerMinute: 600, concurrentRequests: 32 },
-    apiKeyHeader: definition.auth.header === "x-api-key",
+    keyHeaders: isGrantKeyHeader(definition.auth.header) ? [definition.auth.header] : [],
     maxCredentialBytes: 4096,
     authorize: headerAuth(definition.auth, definition.defaultHeaders),
   };
@@ -56,7 +64,7 @@ export const brokerIntegrations: Record<IntegrationKindName, BrokerIntegration> 
   github: {
     ...integrationDefinitions.github,
     limit: { requestsPerMinute: 800, concurrentRequests: 32 },
-    apiKeyHeader: false,
+    keyHeaders: [],
     maxCredentialBytes: 4096,
     authorize(headers, credential, route) {
       headers.set(
@@ -68,10 +76,11 @@ export const brokerIntegrations: Record<IntegrationKindName, BrokerIntegration> 
   anthropic: model(integrationDefinitions.anthropic),
   openai: model(integrationDefinitions.openai),
   openrouter: model(integrationDefinitions.openrouter),
+  gemini: model(integrationDefinitions.gemini),
   http: {
     ...integrationDefinitions.http,
     limit: { requestsPerMinute: 300, concurrentRequests: 8 },
-    apiKeyHeader: true,
+    keyHeaders: grantKeyHeaders,
     maxCredentialBytes: 67_000,
   },
 };

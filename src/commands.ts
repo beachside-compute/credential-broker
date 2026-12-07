@@ -22,6 +22,7 @@ import {
   githubGrantEnv,
   grantEnvPrefix,
   integrationBaseURL,
+  integrationBaseURLAliases,
 } from "./index.js";
 import type { BrokerAlertDestination, BrokerCanary, BrokerCanaryToken } from "./canaries.js";
 import { isSecretReference } from "./secret-ref.js";
@@ -86,7 +87,7 @@ Integrations (admin key)
   integration setup [--no-allow-issue]     Add an integration with a guided prompt
   integration list
   integration show <id>
-  integration create <id> --provider <github|anthropic|openai|openrouter> (--secret-stdin | --worker-secret <binding>) [--allow-issue]
+  integration create <id> --provider <github|anthropic|openai|openrouter|gemini> (--secret-stdin | --worker-secret <binding>) [--allow-issue]
   integration create <id> --provider http --config-stdin [--allow-issue]
   integration rotate <id> (--secret-stdin | --worker-secret <binding> | --credentials-stdin)
   integration enable <id> | disable <id> | delete <id>
@@ -661,6 +662,8 @@ function canaryEnv(
       if (env[`${prefix}_API_KEY`]) usageError(`Two integrations would set ${prefix}_API_KEY`);
       env[`${prefix}_BASE_URL`] = integrationBaseURL(base, id, kind);
       env[`${prefix}_API_KEY`] = token;
+
+      for (const alias of integrationBaseURLAliases(kind)) env[alias] = env[`${prefix}_BASE_URL`];
     }
   }
 

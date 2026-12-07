@@ -219,6 +219,7 @@ export function endpointHeaders(
     if (
       name === "authorization" ||
       name === "x-api-key" ||
+      name === "x-goog-api-key" ||
       name.startsWith("cf-") ||
       reservedEndpointHeader(name) ||
       nominated.has(name) ||
@@ -251,6 +252,7 @@ const endpointResponseBlocked = new Set([
   "service-worker-allowed",
   "www-authenticate",
   "x-api-key",
+  "x-goog-api-key",
 ]);
 
 export function endpointResponseHeaders(

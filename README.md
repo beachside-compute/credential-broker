@@ -135,6 +135,7 @@ For Beachside integration, sandbox credential injection, GitHub CLI, OpenCode, a
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `github`                                  | `git` and `gh` configuration (`GH_HOST`, `GH_ENTERPRISE_TOKEN`, `GIT_CONFIG_*`)                      |
 | `anthropic`, `openai`, `openrouter`       | `ANTHROPIC_*`, `OPENAI_*` or `OPENROUTER_*`: `_BASE_URL` and `_API_KEY`                              |
+| `gemini`                                  | `GEMINI_BASE_URL`, `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`                                     |
 | `http` (what `integration setup` creates) | `<ID>_BASE_URL` and `<ID>_API_KEY`, so `openrouter` sets `OPENROUTER_*` and `my-api` sets `MY_API_*` |
 
 ```ts

@@ -2,6 +2,7 @@ import { and, count, eq, gt, inArray, lte, min, sql } from "drizzle-orm";
 import { requestLimit, tenantConfigFor } from "../config";
 import type { RequestLimits } from "../config";
 import { brokerIntegration, kindsIn } from "../integrations/definitions";
+import type { GrantKeyHeader } from "../integrations/definitions";
 import { integrations } from "../integrations/schema";
 import type { IntegrationSelector } from "../integrations/types";
 import { grants, leases, usage } from "../grants/schema";
@@ -17,7 +18,7 @@ export function authorize(
   store: RegistryStore,
   hash: string,
   selector: IntegrationSelector,
-  usesApiKeyHeader: boolean,
+  keyHeader: GrantKeyHeader | undefined,
   deploymentLimits: RequestLimits | undefined,
   request: TripRequest,
 ): Authorization {
@@ -55,7 +56,7 @@ export function authorize(
       return { status: "forbidden" };
     }
 
-    if (usesApiKeyHeader && !brokerIntegration(integration.kind).apiKeyHeader)
+    if (keyHeader && !brokerIntegration(integration.kind).keyHeaders.includes(keyHeader))
       return { status: "invalid" };
 
     const hosted =
