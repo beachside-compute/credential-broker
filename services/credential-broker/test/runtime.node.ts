@@ -564,7 +564,7 @@ describe("credential broker running in workerd", () => {
 
     try {
       await eligible([...defaultNames, "gemini"]);
-      const { token } = await grant(["gemini", "anthropic"]);
+      const { token } = await grant(["gemini", "anthropic", "github"]);
 
       const call = (path: string, headers: Record<string, string>, method = "GET") =>
         runtime.dispatchFetch(`https://broker.test/gateway${path}`, {
@@ -616,7 +616,21 @@ describe("credential broker running in workerd", () => {
         200,
       );
 
+      const github = (headers: Record<string, string>) =>
+        runtime.dispatchFetch("https://broker.test/api/v3/user", { headers, redirect: "manual" });
+
+      assert.equal(await status(await github({ authorization: `Bearer ${token}` })), 200);
+
       const before = seen.length;
+
+      // GitHub routes read a grant only from authorization, and a second grant header is refused.
+      for (const header of ["x-api-key", "x-goog-api-key"]) {
+        assert.equal(await status(await github({ [header]: token })), 401);
+        assert.equal(
+          await status(await github({ authorization: `Bearer ${token}`, [header]: token })),
+          401,
+        );
+      }
 
       // Each provider takes the grant only in the header its own client sends the key in.
       assert.equal(await status(await call("/gemini/v1beta/models", { "x-api-key": token })), 401);
