@@ -65,12 +65,12 @@
   },
   "devDependencies": {
     "@beachside/freestyle": "0.22.0",
-    "@changesets/cli": "3.0.0",
-    "@oxlint/plugins": "1.94.0",
-    "@types/bun": "1.4.2",
+    "@changesets/cli": "3.1.0",
+    "@oxlint/plugins": "1.96.0",
+    "@types/bun": "1.4.5",
     "beachside": "0.22.0",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "typescript": "5.9.3"
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "typescript": "7.0.2"
   }
 }
