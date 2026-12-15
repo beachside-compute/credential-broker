@@ -34,6 +34,10 @@ export function privateJson<Value>(value: Value, status = 200): Response {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
 
+export function versionedJson<Value>(value: Value, etag: string): Response {
+  return Response.json(value, { headers: { "cache-control": "no-store, no-transform", etag } });
+}
+
 export function privateNoContent(): Response {
   return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }

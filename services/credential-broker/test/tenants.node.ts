@@ -456,7 +456,9 @@ test("host selection isolates authorization, data keys, credentials and limits",
     const path = "/v1/admin/workflows";
 
     const listTag = async (route = path) => {
-      const etag = (await call(a, route, left.adminKey)).headers.get("etag");
+      const { headers } = await call(a, route, left.adminKey);
+      assert.equal(headers.get("cache-control"), "no-store, no-transform");
+      const etag = headers.get("etag");
       assert.ok(etag);
       assert.match(etag, /^"[^"]+"$/);
 

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { workflowAudience, workflowPolicy } from "../config";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
-import { entityTag, privateJson, readJson } from "../http";
+import { entityTag, privateJson, readJson, versionedJson } from "../http";
 import type { Worker } from "../http";
 import { failure } from "../proxy/forward";
 import type { WorkflowChange } from "../registry/workflows";
@@ -40,10 +40,8 @@ export const workflowAdminRoutes = new Hono<AdminWorker>();
 
 workflowAdminRoutes.get("/workflows", async (context) => {
   const view = workflowView(await context.get("tenant").workflows());
-  const response = privateJson(view);
-  response.headers.set("etag", await entityTag(view));
 
-  return response;
+  return versionedJson(view, await entityTag(view));
 });
 
 workflowAdminRoutes.post("/workflows", async (context) => {
