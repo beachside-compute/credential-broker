@@ -25,6 +25,7 @@ const refusals = {
   audience_mismatch: [409, "workflow_audience_mismatch"],
   limit: [429, "workflow_limit"],
   not_found: [404, "workflow_not_found"],
+  stale: [412, "workflows_changed"],
 } as const;
 
 function workflowView({ source, githubActions }: TenantWorkflows) {
@@ -35,18 +36,33 @@ function workflowView({ source, githubActions }: TenantWorkflows) {
   };
 }
 
+async function tag(current: TenantWorkflows) {
+  const bytes = new TextEncoder().encode(JSON.stringify(workflowView(current)));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+
+  return `"workflows-${btoa(String.fromCharCode(...hash))}"`;
+}
+
 export const workflowAdminRoutes = new Hono<AdminWorker>();
 
-workflowAdminRoutes.get("/workflows", async (context) =>
-  privateJson(workflowView(await context.get("tenant").workflows())),
-);
+workflowAdminRoutes.get("/workflows", async (context) => {
+  const current = await context.get("tenant").workflows();
+  const response = privateJson(workflowView(current));
+  response.headers.set("etag", await tag(current));
+
+  return response;
+});
 
 workflowAdminRoutes.post("/workflows", async (context) => {
   const input = addInput.safeParse(await readJson(context.req.raw, 8_192));
 
   if (!input.success) return failure(400, "invalid_workflow");
 
-  return change(context.get("tenant"), { type: "add", ...input.data });
+  return change(
+    context.get("tenant"),
+    { type: "add", ...input.data },
+    context.req.header("if-match"),
+  );
 });
 
 workflowAdminRoutes.delete("/workflows", async (context) => {
@@ -57,11 +73,21 @@ workflowAdminRoutes.delete("/workflows", async (context) => {
 
   if (!input.success) return failure(400, "invalid_workflow");
 
-  return change(context.get("tenant"), { type: "remove", ...input.data });
+  return change(
+    context.get("tenant"),
+    { type: "remove", ...input.data },
+    context.req.header("if-match"),
+  );
 });
 
-async function change(tenant: Tenant, update: WorkflowChange) {
+async function change(tenant: Tenant, update: WorkflowChange, ifMatch?: string) {
   const current = await tenant.workflows();
+
+  if (ifMatch !== undefined) {
+    if (ifMatch !== (await tag(current))) return failure(412, "workflows_changed");
+    update.expected = current;
+  }
+
   const seed = current.source === "deployment" ? current.githubActions : undefined;
   const result = await tenant.store.changeWorkflows(update, seed);
 

@@ -278,6 +278,7 @@ function fixture(
     key: string,
     method = "GET",
     payload?: Payload,
+    ifMatch?: string,
   ) {
     const auth = key.startsWith("Basic ") ? key : `Bearer ${key}`;
 
@@ -286,6 +287,7 @@ function fixture(
       headers: {
         authorization: auth,
         ...(payload && { "content-type": "application/json" }),
+        ...(ifMatch && { "if-match": ifMatch }),
       },
       ...(payload && { body: JSON.stringify(payload) }),
     });
@@ -451,7 +453,43 @@ test("host selection isolates authorization, data keys, credentials and limits",
       ).status,
       204,
     );
-    assert.deepEqual((await client.workflows.remove(policy.workflowRef)).workflows, []);
+    const path = "/v1/admin/workflows";
+
+    const listTag = async () => {
+      const etag = (await call(a, path, left.adminKey)).headers.get("etag");
+      assert.ok(etag);
+
+      return etag;
+    };
+
+    const before = await listTag();
+
+    const reusable = {
+      ...policy,
+      jobWorkflowRef: "beachside-compute/jobs/.github/workflows/reusable.yml@refs/heads/main",
+    };
+
+    assert.equal(
+      (await call(a, path, left.adminKey, "POST", { workflow: reusable }, before)).status,
+      200,
+    );
+    const remove = `${path}?${new URLSearchParams({ workflowRef: policy.workflowRef, event: policy.event })}`;
+    await error(
+      await call(a, remove, left.adminKey, "DELETE", undefined, before),
+      412,
+      "workflows_changed",
+    );
+    await error(
+      await call(a, path, left.adminKey, "POST", { workflow: policy }, before),
+      412,
+      "workflows_changed",
+    );
+    assert.deepEqual((await client.workflows.list()).workflows, [policy, reusable]);
+    assert.equal(
+      (await call(a, remove, left.adminKey, "DELETE", undefined, await listTag())).status,
+      200,
+    );
+    assert.deepEqual((await client.workflows.list()).workflows, []);
     await error(
       await issue(a, await jwt(config.githubActions.audience)),
       401,

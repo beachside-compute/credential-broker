@@ -522,13 +522,30 @@ describe("credential broker running in workerd", () => {
       409,
     );
 
-    const response = await admin("/workflows", "POST", JSON.stringify({ workflow: added }));
-    assert.equal(response.status, 200);
+    const etag = (await admin("/workflows")).headers.get("etag");
+    assert.ok(etag);
+
+    const change = () =>
+      runtime.dispatchFetch("https://broker.test/v1/admin/workflows", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${adminKey}`,
+          "content-type": "application/json",
+          "if-match": etag,
+        },
+        body: JSON.stringify({ workflow: added }),
+      });
+
+    const results = await Promise.all([change(), change()]);
+    assert.deepEqual(results.map((reply) => reply.status).sort(), [200, 412]);
+    const response = results.find((reply) => reply.status === 200);
+    assert.ok(response);
     assert.deepEqual(await response.json(), {
       source: "runtime",
       audience,
       workflows: [policy, reusablePolicy, added],
     });
+    assert.notEqual((await admin("/workflows")).headers.get("etag"), etag);
     await runtime.unsafeEvictDurableObject("broker", "GrantRegistry", { name: "grant-registry" });
     await grant(["openai"], authority);
 
