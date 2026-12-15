@@ -117,8 +117,8 @@ export class GrantRegistry extends DurableObject<Env> {
     return tenantKeys.storedConfig(this.store);
   }
 
-  setStoredConfig(config: TenantConfig) {
-    return tenantKeys.setStoredConfig(this.store, config);
+  setStoredConfig(config: TenantConfig, expected?: TenantConfig) {
+    return tenantKeys.setStoredConfig(this.store, config, expected);
   }
 
   quota() {

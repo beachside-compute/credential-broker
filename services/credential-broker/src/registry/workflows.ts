@@ -1,5 +1,5 @@
 import type { GithubActionsPolicy, WorkflowPolicy } from "../config";
-import { maxWorkflows, sameWorkflow } from "../config";
+import { maxWorkflows, sameWorkflow, tenantConfigFor } from "../config";
 import { tenant } from "../tenants/schema";
 import type { TenantWorkflows } from "../tenants/tenant";
 import { githubActionsPolicy } from "../workflows/schema";
@@ -25,7 +25,11 @@ function hostedTenant(store: RegistryStore) {
 export function storedWorkflows(store: RegistryStore): StoredWorkflows {
   const hosted = hostedTenant(store);
 
-  if (hosted) return { managed: true, githubActions: hosted.config?.githubActions };
+  if (hosted)
+    return {
+      managed: true,
+      githubActions: tenantConfigFor(hosted.id).parse(hosted.config ?? {}).githubActions,
+    };
 
   const row = store.db.select().from(githubActionsPolicy).get();
 

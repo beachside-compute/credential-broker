@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { workflowAudience, workflowPolicy } from "../config";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
-import { privateJson, readJson } from "../http";
+import { entityTag, privateJson, readJson } from "../http";
 import type { Worker } from "../http";
 import { failure } from "../proxy/forward";
 import type { WorkflowChange } from "../registry/workflows";
@@ -36,19 +36,12 @@ function workflowView({ source, githubActions }: TenantWorkflows) {
   };
 }
 
-async function tag(current: TenantWorkflows) {
-  const bytes = new TextEncoder().encode(JSON.stringify(workflowView(current)));
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-
-  return `"workflows-${btoa(String.fromCharCode(...hash))}"`;
-}
-
 export const workflowAdminRoutes = new Hono<AdminWorker>();
 
 workflowAdminRoutes.get("/workflows", async (context) => {
-  const current = await context.get("tenant").workflows();
-  const response = privateJson(workflowView(current));
-  response.headers.set("etag", await tag(current));
+  const view = workflowView(await context.get("tenant").workflows());
+  const response = privateJson(view);
+  response.headers.set("etag", await entityTag(view));
 
   return response;
 });
@@ -84,7 +77,8 @@ async function change(tenant: Tenant, update: WorkflowChange, ifMatch?: string) 
   const current = await tenant.workflows();
 
   if (ifMatch !== undefined) {
-    if (ifMatch !== (await tag(current))) return failure(412, "workflows_changed");
+    if (ifMatch !== (await entityTag(workflowView(current))))
+      return failure(412, "workflows_changed");
     update.expected = current;
   }
 

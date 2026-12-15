@@ -455,14 +455,18 @@ test("host selection isolates authorization, data keys, credentials and limits",
     );
     const path = "/v1/admin/workflows";
 
-    const listTag = async () => {
-      const etag = (await call(a, path, left.adminKey)).headers.get("etag");
+    const listTag = async (route = path) => {
+      const etag = (await call(a, route, left.adminKey)).headers.get("etag");
       assert.ok(etag);
+      assert.match(etag, /^"[^"]+"$/);
 
       return etag;
     };
 
     const before = await listTag();
+    const configPath = "/v1/admin/config";
+    const settings = await listTag(configPath);
+    assert.equal((await call(a, configPath, left.adminKey, "PUT", config, settings)).status, 204);
 
     const reusable = {
       ...policy,
@@ -474,6 +478,11 @@ test("host selection isolates authorization, data keys, credentials and limits",
       200,
     );
     const remove = `${path}?${new URLSearchParams({ workflowRef: policy.workflowRef, event: policy.event })}`;
+    await error(
+      await call(a, configPath, left.adminKey, "PUT", config, settings),
+      412,
+      "config_changed",
+    );
     await error(
       await call(a, remove, left.adminKey, "DELETE", undefined, before),
       412,
@@ -490,6 +499,24 @@ test("host selection isolates authorization, data keys, credentials and limits",
       200,
     );
     assert.deepEqual((await client.workflows.list()).workflows, []);
+    const noTrust = await listTag(configPath);
+
+    const racing = (requestsPerMinute: number) =>
+      call(
+        a,
+        configPath,
+        left.adminKey,
+        "PUT",
+        { limits: { model: { requestsPerMinute } } },
+        noTrust,
+      );
+
+    const writes = await Promise.all([racing(2), racing(3)]);
+    assert.deepEqual(writes.map((write) => write.status).sort(), [204, 412]);
+    const updated = await client.config();
+    assert.equal(updated.limits.model.requestsPerMinute, writes[0].status === 204 ? 2 : 3);
+    assert.equal(updated.githubActions, null);
+    await client.setConfig({ limits: config.limits });
     await error(
       await issue(a, await jwt(config.githubActions.audience)),
       401,

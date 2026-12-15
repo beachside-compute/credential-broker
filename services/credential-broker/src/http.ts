@@ -23,6 +23,13 @@ export interface Env
 
 export type Worker = { Bindings: Env; Variables: { tenant: Tenant } };
 
+export async function entityTag<Value>(view: Value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(view));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+
+  return `"${btoa(String.fromCharCode(...hash))}"`;
+}
+
 export function privateJson<Value>(value: Value, status = 200): Response {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }
