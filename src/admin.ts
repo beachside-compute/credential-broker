@@ -6,6 +6,7 @@ import {
   normalizeEndpointValues,
   type BrokerEndpoint,
 } from "./endpoint.js";
+import type { workflowEvents } from "./workflow-events.js";
 
 import {
   assertStatus,
@@ -672,14 +673,6 @@ export interface BrokerWorkflowInput {
   readonly githubAccess?: "read-only" | "pr-review" | "write";
   readonly allRepositories?: boolean;
 }
-
-export const workflowEvents = [
-  "push",
-  "schedule",
-  "workflow_dispatch",
-  "workflow_run",
-  "pull_request_target",
-] as const;
 
 export interface BrokerWorkflows {
   /** `deployment` until an admin first changes the built-in broker's workflows. */

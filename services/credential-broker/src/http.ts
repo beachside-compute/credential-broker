@@ -30,6 +30,10 @@ export async function entityTag<Value>(view: Value) {
   return `"${btoa(String.fromCharCode(...hash))}"`;
 }
 
+export async function matchesTag<Value>(ifMatch: string, view: Value) {
+  return ifMatch === (await entityTag(view));
+}
+
 export function privateJson<Value>(value: Value, status = 200): Response {
   return Response.json(value, { status, headers: { "cache-control": "no-store" } });
 }

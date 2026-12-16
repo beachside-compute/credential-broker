@@ -17,7 +17,14 @@ import {
 } from "../credentials/sources/encrypted-store";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
 import { workerSecretSource } from "../credentials/sources/worker-secret";
-import { entityTag, privateJson, privateNoContent, readJson, versionedJson } from "../http";
+import {
+  entityTag,
+  matchesTag,
+  privateJson,
+  privateNoContent,
+  readJson,
+  versionedJson,
+} from "../http";
 import type { Worker } from "../http";
 import { failure } from "../proxy/forward";
 import { grantView } from "../grants/view";
@@ -135,7 +142,10 @@ async function configSnapshot(tenant: Tenant) {
     trustedIssuers,
   };
 
-  const stored = { limits: config.limits, githubActions: config.githubActions };
+  const stored = {
+    limits: config.limits,
+    githubActions: config.githubActions,
+  } satisfies { [K in keyof Required<TenantConfig>]: TenantConfig[K] };
 
   return { view, stored };
 }
@@ -166,7 +176,7 @@ adminRoutes.put("/config", traceAdmin("admin.config.update"), async (context) =>
   if (ifMatch !== undefined) {
     const snapshot = await configSnapshot(tenant);
 
-    if (ifMatch !== (await entityTag(snapshot))) return failure(412, "config_changed");
+    if (!(await matchesTag(ifMatch, snapshot))) return failure(412, "config_changed");
     expected = snapshot.stored;
   }
 

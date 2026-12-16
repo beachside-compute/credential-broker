@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { workflowAudience, workflowPolicy } from "../config";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
-import { entityTag, privateJson, readJson, versionedJson } from "../http";
+import { entityTag, matchesTag, privateJson, readJson, versionedJson } from "../http";
 import type { Worker } from "../http";
 import { failure } from "../proxy/forward";
 import type { WorkflowChange } from "../registry/workflows";
@@ -75,7 +75,7 @@ async function change(tenant: Tenant, update: WorkflowChange, ifMatch?: string) 
   const current = await tenant.workflows();
 
   if (ifMatch !== undefined) {
-    if (ifMatch !== (await entityTag(workflowView(current))))
+    if (!(await matchesTag(ifMatch, workflowView(current))))
       return failure(412, "workflows_changed");
     update.expected = current;
   }

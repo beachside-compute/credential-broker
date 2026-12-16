@@ -13,6 +13,7 @@ import { resealDestination, tripRequest } from "../src/canaries/alerts";
 import type { GrantRegistry } from "../src/grants/registry";
 import { localKeyService } from "../src/tenants/data-key";
 import { parseConfig } from "../src/config";
+import { matchesTag } from "../src/http";
 import type { TrustedIssuer } from "../src/config";
 import { createCredentialBrokerAdmin } from "../../../src/admin";
 
@@ -287,7 +288,7 @@ function fixture(
       headers: {
         authorization: auth,
         ...(payload && { "content-type": "application/json" }),
-        ...(ifMatch && { "if-match": ifMatch }),
+        ...(ifMatch !== undefined && { "if-match": ifMatch }),
       },
       ...(payload && { body: JSON.stringify(payload) }),
     });
@@ -362,6 +363,11 @@ async function jwt(audience: string) {
     .setExpirationTime("5m")
     .sign(github.privateKey);
 }
+
+test("an explicitly empty If-Match cannot match a snapshot", async () => {
+  // Miniflare strips zero-length headers before dispatch.
+  assert.equal(await matchesTag("", { workflows: [] }), false);
+});
 
 test("host selection isolates authorization, data keys, credentials and limits", async () => {
   const broker = fixture();
@@ -475,11 +481,33 @@ test("host selection isolates authorization, data keys, credentials and limits",
       jobWorkflowRef: "beachside-compute/jobs/.github/workflows/reusable.yml@refs/heads/main",
     };
 
+    const remove = `${path}?${new URLSearchParams({ workflowRef: policy.workflowRef, event: policy.event })}`;
+    const invalidTags = (tag: string) => ['""', "*", `W/${tag}`, `${tag}, "other"`];
+
+    for (const tag of invalidTags(before)) {
+      await error(
+        await call(a, path, left.adminKey, "POST", { workflow: reusable }, tag),
+        412,
+        "workflows_changed",
+      );
+      await error(
+        await call(a, remove, left.adminKey, "DELETE", undefined, tag),
+        412,
+        "workflows_changed",
+      );
+    }
+
+    for (const tag of invalidTags(settings)) {
+      await error(await call(a, configPath, left.adminKey, "PUT", {}, tag), 412, "config_changed");
+    }
+
+    assert.equal(await listTag(), before);
+    assert.equal(await listTag(configPath), settings);
+
     assert.equal(
       (await call(a, path, left.adminKey, "POST", { workflow: reusable }, before)).status,
       200,
     );
-    const remove = `${path}?${new URLSearchParams({ workflowRef: policy.workflowRef, event: policy.event })}`;
     await error(
       await call(a, configPath, left.adminKey, "PUT", config, settings),
       412,

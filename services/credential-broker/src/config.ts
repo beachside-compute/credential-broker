@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workflowEvents } from "../../../src/workflow-events";
 import { brokerIntegration } from "./integrations/definitions";
 import type { IntegrationKind } from "./integrations/types";
 import { tenantId, tenantRole } from "./tenants/identity";
@@ -50,7 +51,7 @@ export const workflowPolicy = z
       .max(512),
     workflowRef: z.string().min(1).max(512),
     jobWorkflowRef: z.string().min(1).max(512).optional(),
-    event: z.enum(["push", "schedule", "workflow_dispatch", "workflow_run", "pull_request_target"]),
+    event: z.enum(workflowEvents),
     integrations: z.array(integrationId).min(1).max(16),
     githubAccess: githubAccessPreset.optional(),
     allRepositories: z.boolean().optional(),

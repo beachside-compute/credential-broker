@@ -11,8 +11,8 @@ import {
   type BrokerWorkflowInput,
   type BrokerWorkflowPolicy,
   type BrokerWorkflows,
-  workflowEvents,
 } from "./admin.js";
+import { workflowEvents } from "./workflow-events.js";
 import { normalizeEndpoint, normalizeEndpointValues } from "./endpoint.js";
 import { integrationDefinition, integrationKindNames } from "./integrations.js";
 import { resolveSecret } from "./secret-ref.js";
