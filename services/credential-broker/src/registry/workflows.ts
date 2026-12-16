@@ -1,12 +1,14 @@
 import type { GithubActionsPolicy, WorkflowPolicy } from "../config";
-import { maxWorkflows, sameWorkflow } from "../config";
+import { maxWorkflows, sameWorkflow, tenantConfigFor } from "../config";
 import { tenant } from "../tenants/schema";
+import type { TenantWorkflows } from "../tenants/tenant";
 import { githubActionsPolicy } from "../workflows/schema";
 import type { RegistryStore } from "./shared";
 
-export type WorkflowChange =
+export type WorkflowChange = { expected?: TenantWorkflows } & (
   | { type: "add"; audience?: string; workflow: WorkflowPolicy }
-  | { type: "remove"; workflowRef: string; event?: WorkflowPolicy["event"] };
+  | { type: "remove"; workflowRef: string; event?: WorkflowPolicy["event"] }
+);
 
 export type StoredWorkflows =
   | { managed: false }
@@ -14,7 +16,7 @@ export type StoredWorkflows =
 
 export type WorkflowChangeResult =
   | { status: "changed"; githubActions: GithubActionsPolicy | undefined }
-  | { status: "audience_required" | "audience_mismatch" | "limit" | "not_found" };
+  | { status: "audience_required" | "audience_mismatch" | "limit" | "not_found" | "stale" };
 
 function hostedTenant(store: RegistryStore) {
   return store.db.select({ id: tenant.id, config: tenant.config }).from(tenant).get();
@@ -23,7 +25,11 @@ function hostedTenant(store: RegistryStore) {
 export function storedWorkflows(store: RegistryStore): StoredWorkflows {
   const hosted = hostedTenant(store);
 
-  if (hosted) return { managed: true, githubActions: hosted.config?.githubActions };
+  if (hosted)
+    return {
+      managed: true,
+      githubActions: tenantConfigFor(hosted.id).parse(hosted.config ?? {}).githubActions,
+    };
 
   const row = store.db.select().from(githubActionsPolicy).get();
 
@@ -46,6 +52,15 @@ export function changeWorkflows(
   const hosted = hostedTenant(store);
   const stored = storedWorkflows(store);
   const current = stored.managed ? stored.githubActions : seed;
+
+  // The tenant read and the registry mutation are separate RPCs.
+  if (
+    change.expected &&
+    (change.expected.source !== (stored.managed ? "runtime" : "deployment") ||
+      JSON.stringify(change.expected.githubActions) !== JSON.stringify(current))
+  )
+    return { status: "stale" };
+
   let workflows = [...(current?.workflows ?? [])];
   let audience = current?.audience ?? (stored.managed ? stored.audience : undefined);
 

@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import type { MiddlewareHandler } from "hono";
 import { z } from "zod";
 import { integrationId, requestLimit, tenantConfigFor } from "../config";
+import type { TenantConfig } from "../config";
 import { credentialInput } from "../credentials/source";
 import type { CredentialInput, CredentialReference } from "../credentials/source";
 import {
@@ -16,7 +17,14 @@ import {
 } from "../credentials/sources/encrypted-store";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
 import { workerSecretSource } from "../credentials/sources/worker-secret";
-import { privateJson, privateNoContent, readJson } from "../http";
+import {
+  entityTag,
+  matchesTag,
+  privateJson,
+  privateNoContent,
+  readJson,
+  versionedJson,
+} from "../http";
 import type { Worker } from "../http";
 import { failure } from "../proxy/forward";
 import { grantView } from "../grants/view";
@@ -110,8 +118,7 @@ adminRoutes.delete("/grants/:id", traceAdmin("admin.grant.revoke"), async (conte
     : failure(404, "grant_not_found");
 });
 
-adminRoutes.get("/config", traceAdmin("admin.config.read"), async (context) => {
-  const tenant = context.get("tenant");
+async function configSnapshot(tenant: Tenant) {
   const config = await tenant.config();
 
   // Binding names stay private. The workflow trust policy is configuration, not a secret.
@@ -120,7 +127,7 @@ adminRoutes.get("/config", traceAdmin("admin.config.read"), async (context) => {
   const trustedIssuers = tenant.trustedIssuers().map(({ issuer, roles }) => ({ issuer, roles }));
   const workflows = await tenant.workflows();
 
-  return privateJson({
+  const view = {
     githubActions: workflows.githubActions ?? null,
     githubActionsSource: workflows.source,
     limits: Object.fromEntries(
@@ -133,7 +140,23 @@ adminRoutes.get("/config", traceAdmin("admin.config.read"), async (context) => {
     workerSecretBindings: config.workerSecretBindings.length,
     issuerKey: await tenant.hasIssuerKey(),
     trustedIssuers,
-  });
+  };
+
+  const stored = {
+    limits: config.limits,
+    githubActions: config.githubActions,
+  } satisfies { [K in keyof Required<TenantConfig>]: TenantConfig[K] };
+
+  return { view, stored };
+}
+
+adminRoutes.get("/config", traceAdmin("admin.config.read"), async (context) => {
+  const tenant = context.get("tenant");
+  const snapshot = await configSnapshot(tenant);
+
+  return tenant.id === defaultTenant
+    ? privateJson(snapshot.view)
+    : versionedJson(snapshot.view, await entityTag(snapshot));
 });
 
 adminRoutes.put("/config", traceAdmin("admin.config.update"), async (context) => {
@@ -147,7 +170,18 @@ adminRoutes.put("/config", traceAdmin("admin.config.update"), async (context) =>
 
   if (!config.success) return failure(400, "invalid_config");
 
-  await tenant.store.setStoredConfig(config.data);
+  const ifMatch = context.req.header("if-match");
+  let expected: TenantConfig | undefined;
+
+  if (ifMatch !== undefined) {
+    const snapshot = await configSnapshot(tenant);
+
+    if (!(await matchesTag(ifMatch, snapshot))) return failure(412, "config_changed");
+    expected = snapshot.stored;
+  }
+
+  if (!(await tenant.store.setStoredConfig(config.data, expected)))
+    return failure(412, "config_changed");
 
   return privateNoContent();
 });

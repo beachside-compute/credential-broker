@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { workflowAudience, workflowPolicy } from "../config";
 import type { EncryptionKeyring } from "../credentials/sources/encrypted-store";
-import { privateJson, readJson } from "../http";
+import { entityTag, matchesTag, privateJson, readJson, versionedJson } from "../http";
 import type { Worker } from "../http";
 import { failure } from "../proxy/forward";
 import type { WorkflowChange } from "../registry/workflows";
@@ -25,6 +25,7 @@ const refusals = {
   audience_mismatch: [409, "workflow_audience_mismatch"],
   limit: [429, "workflow_limit"],
   not_found: [404, "workflow_not_found"],
+  stale: [412, "workflows_changed"],
 } as const;
 
 function workflowView({ source, githubActions }: TenantWorkflows) {
@@ -37,16 +38,22 @@ function workflowView({ source, githubActions }: TenantWorkflows) {
 
 export const workflowAdminRoutes = new Hono<AdminWorker>();
 
-workflowAdminRoutes.get("/workflows", async (context) =>
-  privateJson(workflowView(await context.get("tenant").workflows())),
-);
+workflowAdminRoutes.get("/workflows", async (context) => {
+  const view = workflowView(await context.get("tenant").workflows());
+
+  return versionedJson(view, await entityTag(view));
+});
 
 workflowAdminRoutes.post("/workflows", async (context) => {
   const input = addInput.safeParse(await readJson(context.req.raw, 8_192));
 
   if (!input.success) return failure(400, "invalid_workflow");
 
-  return change(context.get("tenant"), { type: "add", ...input.data });
+  return change(
+    context.get("tenant"),
+    { type: "add", ...input.data },
+    context.req.header("if-match"),
+  );
 });
 
 workflowAdminRoutes.delete("/workflows", async (context) => {
@@ -57,11 +64,22 @@ workflowAdminRoutes.delete("/workflows", async (context) => {
 
   if (!input.success) return failure(400, "invalid_workflow");
 
-  return change(context.get("tenant"), { type: "remove", ...input.data });
+  return change(
+    context.get("tenant"),
+    { type: "remove", ...input.data },
+    context.req.header("if-match"),
+  );
 });
 
-async function change(tenant: Tenant, update: WorkflowChange) {
+async function change(tenant: Tenant, update: WorkflowChange, ifMatch?: string) {
   const current = await tenant.workflows();
+
+  if (ifMatch !== undefined) {
+    if (!(await matchesTag(ifMatch, workflowView(current))))
+      return failure(412, "workflows_changed");
+    update.expected = current;
+  }
+
   const seed = current.source === "deployment" ? current.githubActions : undefined;
   const result = await tenant.store.changeWorkflows(update, seed);
 

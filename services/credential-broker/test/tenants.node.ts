@@ -13,6 +13,7 @@ import { resealDestination, tripRequest } from "../src/canaries/alerts";
 import type { GrantRegistry } from "../src/grants/registry";
 import { localKeyService } from "../src/tenants/data-key";
 import { parseConfig } from "../src/config";
+import { matchesTag } from "../src/http";
 import type { TrustedIssuer } from "../src/config";
 import { createCredentialBrokerAdmin } from "../../../src/admin";
 
@@ -278,6 +279,7 @@ function fixture(
     key: string,
     method = "GET",
     payload?: Payload,
+    ifMatch?: string,
   ) {
     const auth = key.startsWith("Basic ") ? key : `Bearer ${key}`;
 
@@ -286,6 +288,7 @@ function fixture(
       headers: {
         authorization: auth,
         ...(payload && { "content-type": "application/json" }),
+        ...(ifMatch !== undefined && { "if-match": ifMatch }),
       },
       ...(payload && { body: JSON.stringify(payload) }),
     });
@@ -360,6 +363,11 @@ async function jwt(audience: string) {
     .setExpirationTime("5m")
     .sign(github.privateKey);
 }
+
+test("an explicitly empty If-Match cannot match a snapshot", async () => {
+  // Miniflare strips zero-length headers before dispatch.
+  assert.equal(await matchesTag("", { workflows: [] }), false);
+});
 
 test("host selection isolates authorization, data keys, credentials and limits", async () => {
   const broker = fixture();
@@ -451,7 +459,94 @@ test("host selection isolates authorization, data keys, credentials and limits",
       ).status,
       204,
     );
-    assert.deepEqual((await client.workflows.remove(policy.workflowRef)).workflows, []);
+    const path = "/v1/admin/workflows";
+
+    const listTag = async (route = path) => {
+      const { headers } = await call(a, route, left.adminKey);
+      assert.equal(headers.get("cache-control"), "no-store, no-transform");
+      const etag = headers.get("etag");
+      assert.ok(etag);
+      assert.match(etag, /^"[^"]+"$/);
+
+      return etag;
+    };
+
+    const before = await listTag();
+    const configPath = "/v1/admin/config";
+    const settings = await listTag(configPath);
+    assert.equal((await call(a, configPath, left.adminKey, "PUT", config, settings)).status, 204);
+
+    const reusable = {
+      ...policy,
+      jobWorkflowRef: "beachside-compute/jobs/.github/workflows/reusable.yml@refs/heads/main",
+    };
+
+    const remove = `${path}?${new URLSearchParams({ workflowRef: policy.workflowRef, event: policy.event })}`;
+    const invalidTags = (tag: string) => ['""', "*", `W/${tag}`, `${tag}, "other"`];
+
+    for (const tag of invalidTags(before)) {
+      await error(
+        await call(a, path, left.adminKey, "POST", { workflow: reusable }, tag),
+        412,
+        "workflows_changed",
+      );
+      await error(
+        await call(a, remove, left.adminKey, "DELETE", undefined, tag),
+        412,
+        "workflows_changed",
+      );
+    }
+
+    for (const tag of invalidTags(settings)) {
+      await error(await call(a, configPath, left.adminKey, "PUT", {}, tag), 412, "config_changed");
+    }
+
+    assert.equal(await listTag(), before);
+    assert.equal(await listTag(configPath), settings);
+
+    assert.equal(
+      (await call(a, path, left.adminKey, "POST", { workflow: reusable }, before)).status,
+      200,
+    );
+    await error(
+      await call(a, configPath, left.adminKey, "PUT", config, settings),
+      412,
+      "config_changed",
+    );
+    await error(
+      await call(a, remove, left.adminKey, "DELETE", undefined, before),
+      412,
+      "workflows_changed",
+    );
+    await error(
+      await call(a, path, left.adminKey, "POST", { workflow: policy }, before),
+      412,
+      "workflows_changed",
+    );
+    assert.deepEqual((await client.workflows.list()).workflows, [policy, reusable]);
+    assert.equal(
+      (await call(a, remove, left.adminKey, "DELETE", undefined, await listTag())).status,
+      200,
+    );
+    assert.deepEqual((await client.workflows.list()).workflows, []);
+    const noTrust = await listTag(configPath);
+
+    const racing = (requestsPerMinute: number) =>
+      call(
+        a,
+        configPath,
+        left.adminKey,
+        "PUT",
+        { limits: { model: { requestsPerMinute } } },
+        noTrust,
+      );
+
+    const writes = await Promise.all([racing(2), racing(3)]);
+    assert.deepEqual(writes.map((write) => write.status).sort(), [204, 412]);
+    const updated = await client.config();
+    assert.equal(updated.limits.model.requestsPerMinute, writes[0].status === 204 ? 2 : 3);
+    assert.equal(updated.githubActions, null);
+    await client.setConfig({ limits: config.limits });
     await error(
       await issue(a, await jwt(config.githubActions.audience)),
       401,

@@ -1,6 +1,7 @@
 import { and, count, eq, ne } from "drizzle-orm";
 import { migrate } from "drizzle-orm/durable-sqlite/migrator";
 import migrations from "../../drizzle/migrations";
+import { tenantConfigFor } from "../config";
 import type { TenantConfig } from "../config";
 import type { TenantQuota } from "../tenants/quota";
 import type { CredentialReference, EncryptedCredential } from "../credentials/source";
@@ -250,8 +251,24 @@ export function storedConfig(store: RegistryStore): TenantConfig {
   return store.db.select({ config: tenant.config }).from(tenant).get()?.config ?? {};
 }
 
-export function setStoredConfig(store: RegistryStore, config: TenantConfig): void {
+export function setStoredConfig(
+  store: RegistryStore,
+  config: TenantConfig,
+  expected?: TenantConfig,
+) {
+  if (expected) {
+    const row = store.db.select({ id: tenant.id, config: tenant.config }).from(tenant).get();
+
+    if (
+      !row ||
+      JSON.stringify(tenantConfigFor(row.id).parse(row.config ?? {})) !== JSON.stringify(expected)
+    )
+      return false;
+  }
+
   store.db.update(tenant).set({ config }).run();
+
+  return true;
 }
 
 /** The quota in force for a hosted tenant: the deployment default with its overrides on top. */
