@@ -7,3 +7,5 @@ Keep admin, issuer, and sandbox authentication separate. Resolve upstream creden
 Use Bun 1.4.4 and Node.js 22 or later. Install with `bun install --frozen-lockfile`. Run `bun run check`, `bun run lint`, `bun run format:check`, `bun run test`, and `bun run package:smoke` for affected changes. Tests use local Git, GitHub CLI, OpenSSL, and workerd with offline fixture upstreams. Preserve the vendored lint rules and their provenance when updating the plugin.
 
 Live provider calls and npm publication require explicit authorization.
+
+Follow the [deployment runbook](./services/credential-broker/README.md#deploy) for the target account and Worker. The operator runs `bun run deploy:setup` in a private terminal because it prints new keys. Use `bun run deploy` for updates.
