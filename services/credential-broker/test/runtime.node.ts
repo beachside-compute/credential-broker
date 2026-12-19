@@ -467,6 +467,7 @@ describe("credential broker running in workerd", () => {
       }),
       githubToken({ job_workflow_ref: reusablePolicy.jobWorkflowRef }),
       githubToken({ event_name: "pull_request" }),
+      githubToken({ event_name: "issues" }),
       githubToken({ ref: "refs/pull/1/merge" }),
     ]);
 
@@ -572,6 +573,55 @@ describe("credential broker running in workerd", () => {
       source.parse(await (await admin("/config")).json()).githubActionsSource,
       "runtime",
     );
+  });
+
+  test("an explicitly trusted issues job can request just its OpenRouter grant", async () => {
+    const workflow = {
+      ...policy,
+      workflowRef: `${policy.repository}/.github/workflows/issue-triager.yml@${policy.ref}`,
+      event: "issues",
+      integrations: ["openrouter"],
+    } as const;
+
+    const job = {
+      workflow_ref: workflow.workflowRef,
+      job_workflow_ref: undefined,
+      event_name: workflow.event,
+    };
+
+    const authority = await githubToken(job);
+
+    const client = createCredentialBrokerAdmin({
+      url: "https://broker.test",
+      apiKey: adminKey,
+      fetch: relayRequest,
+    });
+
+    assert.equal((await issue(["openrouter"], authority)).status, 401);
+    const invalid = { workflow: { ...workflow, event: "issue_comment" } };
+    assert.equal((await admin("/workflows", "POST", JSON.stringify(invalid))).status, 400);
+    await client.workflows.add(workflow);
+    const record = await grant(["openrouter"], authority, 900);
+    assert.equal((await access("/gateway/openrouter/v1/models", record.token)).status, 200);
+    assert.equal((await access("/api/v3/user", record.token)).status, 403);
+    assert.equal((await issue(["openrouter", "github"], authority)).status, 403);
+
+    for (const mismatch of [
+      { event_name: "issue_comment" },
+      { event_name: "push" },
+      { repository_id: "101" },
+      { repository_owner_id: "201" },
+      { repository: "fork/fixture" },
+      { workflow_ref: policy.workflowRef },
+      { job_workflow_ref: reusablePolicy.jobWorkflowRef },
+      { ref: "refs/heads/other" },
+    ]) {
+      const token = await githubToken({ ...job, ...mismatch });
+      assert.equal((await issue(["openrouter"], token)).status, 401);
+    }
+
+    await client.workflows.remove(workflow.workflowRef, { event: workflow.event });
+    assert.equal((await issue(["openrouter"], authority)).status, 401);
   });
 
   test("routes Gemini with the grant in x-goog-api-key and injects the key the same way", async () => {
