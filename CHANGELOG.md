@@ -1,5 +1,11 @@
 # @beachside/credential-client
 
+## 0.11.0
+
+### Minor Changes
+
+- ad18961: Allow administrators to trust GitHub Actions workflows for the `issues` event and selected integrations. Existing rules keep their original event scope.
+
 ## 0.10.0
 
 ### Minor Changes
