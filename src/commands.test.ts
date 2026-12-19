@@ -253,6 +253,18 @@ test("adds a workflow by repository and file, looking up GitHub's numeric IDs", 
     expect(bodies.at(-1)).toBe(
       `?${new URLSearchParams({ workflowRef: "beachside-compute/cloud/.github/workflows/pr-review.yml@refs/tags/v1", event: "push" })}`,
     );
+
+    const triager = ["workflow", "add", "beachside-compute/cloud", "issue-triager.yml", "router"];
+    expect(await runBrokerCli([...triager, "--event", "issues"], io)).toBe(0);
+    expect(bodies.at(-1)).toMatchObject({
+      workflow: {
+        workflowRef: "beachside-compute/cloud/.github/workflows/issue-triager.yml@refs/heads/main",
+        event: "issues",
+        integrations: ["router"],
+      },
+    });
+    expect(await runBrokerCli([...triager, "--event", "issue_comment"], io)).toBe(2);
+    expect(bodies).toHaveLength(3);
   } finally {
     await server.stop(true);
   }
