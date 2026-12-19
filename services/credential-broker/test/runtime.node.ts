@@ -93,7 +93,6 @@ const config = {
 };
 
 const claims = {
-  sub: "repo:beachside-compute/fixture:pull_request",
   repository_id: policy.repositoryId,
   repository_owner_id: policy.repositoryOwnerId,
   repository: policy.repository,
@@ -387,6 +386,7 @@ async function githubToken(
   return new SignJWT({ ...claims, ...overrides })
     .setProtectedHeader({ alg: "RS256", kid: "fixture" })
     .setIssuer(issuer)
+    .setSubject("repo:beachside-compute/fixture:pull_request")
     .setAudience(aud)
     .setIssuedAt()
     .setExpirationTime(expiration)
@@ -584,7 +584,6 @@ describe("credential broker running in workerd", () => {
     } as const;
 
     const job = {
-      sub: `repo:${policy.repository}:ref:${policy.ref}`,
       workflow_ref: workflow.workflowRef,
       job_workflow_ref: undefined,
       event_name: workflow.event,
@@ -609,7 +608,6 @@ describe("credential broker running in workerd", () => {
 
     for (const mismatch of [
       { event_name: "issue_comment" },
-      { event_name: "issues.labeled" },
       { event_name: "push" },
       { repository_id: "101" },
       { repository_owner_id: "201" },

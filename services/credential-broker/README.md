@@ -355,7 +355,9 @@ A deployment can also seed the policy in `BROKER_CONFIG`. The first `workflow ad
 
 Give the trusted orchestration job `id-token: write` and request a token for the configured audience. Pick an audience unique to the deployment. The [credential client](../../README.md) can request the token from the runner. The broker verifies GitHub's signature, issuer, exact audience, expiry, token age, repository and owner IDs, repository name, workflow path and ref, and event. A matching workflow can list, renew and revoke the grants issued within its own workflow run. A later run, even of the same workflow, cannot renew them, so use a static issuer key for a grant that must outlive the run, such as an always-on sandbox.
 
-Supported events are `push`, `schedule`, `workflow_dispatch`, `workflow_run`, `pull_request_target`, and `issues`. For issue triage, trust `issues` on the default branch and select only the required model integration. GitHub's OIDC token identifies the event. Check the `labeled` action, label name and issue state in the workflow.
+Supported events are `push`, `schedule`, `workflow_dispatch`, `workflow_run`, `pull_request_target`, and `issues`.
+
+For issue triage, trust `issues` on the default branch and select only the required model integration. Anyone can open a public issue and trigger an unrestricted workflow at your expense. GitHub's OIDC token identifies the event, but the job decides which issues to process. Before requesting a grant, require the `labeled` action, the expected label and an open issue. Check that the person who applied the label (`github.actor`) is a trusted maintainer. Treat the issue title and body as untrusted data.
 
 For a reusable workflow, configure the called workflow's exact `jobWorkflowRef`. For a direct job, omit it. The broker accepts an absent `job_workflow_ref` or one that matches `workflowRef`. Trust refs controlled by your operators. For `pull_request_target` and `workflow_run`, keep PR-controlled code, actions, scripts, and artifacts out of the orchestration job. Run untrusted work inside the sandbox after issuing its limited grant.
 
